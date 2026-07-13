@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     google_credentials_path: str = "secrets/credentials.json"
     google_token_path: str = "secrets/token.json"
 
+    slack_bot_token: str = ""
+    slack_app_token: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

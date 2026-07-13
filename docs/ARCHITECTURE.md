@@ -17,10 +17,19 @@ Interfaces  →  Core Agent  →  Tools / Workflows  →  Infrastructure
 ```
 
 - **Interfaces** (`app/interfaces/`) talk only to the user and to the Core Agent's API.
-  No business logic. Currently: Terminal (`app/interfaces/terminal/cli.py`), a thin
-  client that POSTs to the Core Agent's FastAPI endpoints. Future interfaces (Slack,
-  Web UI, Voice) are additional clients of the same API — the Core Agent never changes
-  to accommodate them.
+  No business logic. Each is an independent client of the same `/chat` +
+  `/chat/confirm` endpoints — the Core Agent never changes to accommodate a new one:
+  - Terminal (`app/interfaces/terminal/cli.py`) — a REPL, confirmations via typed y/n.
+  - Slack (`app/interfaces/slack/bot.py`) — a `slack-bolt` Socket Mode app (no public
+    URL needed), DM-only. Uses the Slack DM channel id as `conversation_id`, so
+    per-user history works through the existing `ConversationStore` with zero changes.
+    Confirmations render as Block Kit Approve/Reject buttons instead of typed y/n —
+    each button carries the `confirmation_id` as its value; clicking it POSTs to
+    `/chat/confirm` and the original message is edited in place to show the result.
+    Runs as its own always-on container (`slack` service in `docker-compose.yml`), not
+    a chat process, so it needs `restart: unless-stopped` like every long-running
+    service — see "Running persistently" below.
+  Future interfaces (Web UI, Voice) follow the same pattern.
 
 - **Core Agent** (`app/agent/core_agent.py`) understands intent, manages conversation
   memory, and decides which Tool to invoke — via an LLM tool-calling loop. It knows
@@ -175,16 +184,17 @@ app/
   config/            Pydantic Settings
   interfaces/
     terminal/         CLI client
+    slack/             Socket Mode bot client
   llm/               LLMClient abstraction + Ollama implementation
   memory/            SQLAlchemy models + repositories (conversation, confirmations)
   tools/
     base.py            Tool ABC
     registry.py         Auto-discovery
     calendar/           CalendarTool operations + providers (mock now, Google later)
-docker/              Dockerfile, docker-compose.yml (app + postgres)
+docker/              Dockerfile, docker-compose.yml (postgres + app + slack)
 scripts/dev.sh        docker compose wrapper
 tests/
-  unit/                Tool, registry, Core Agent tests (fakes, no real LLM/DB)
+  unit/                Tool, registry, Core Agent, Slack Block Kit tests (fakes, no real LLM/DB/Slack)
   integration/          Full FastAPI request/response flow, incl. approval round-trip
   fakes.py              Shared FakeLLMClient / FakeTool / FakeRegistry test doubles
 ```
@@ -193,9 +203,34 @@ tests/
 
 ```
 ollama pull qwen2.5:7b   # once
-./scripts/dev.sh          # docker compose up --build (app + postgres)
+cp .env.example .env      # once, then fill in real Slack tokens (see below)
+./scripts/dev.sh           # docker compose up --build (postgres + app + slack)
 docker compose -f docker/docker-compose.yml exec app python -m app.interfaces.terminal.cli
 ```
 
 Ollama runs natively on the host (not containerized); the app container reaches it via
 `http://host.docker.internal:11434`.
+
+### Slack setup (one-time)
+
+Create a Slack app at api.slack.com/apps (From scratch):
+1. Enable **Socket Mode** → generate an App-Level Token with `connections:write` scope
+   (`xapp-...`).
+2. **OAuth & Permissions** → Bot Token Scopes: `chat:write`, `im:history`, `im:read`,
+   `im:write`.
+3. **Event Subscriptions** → enable → subscribe to bot event `message.im`.
+4. **Install to Workspace** → copy the Bot User OAuth Token (`xoxb-...`).
+5. Put both in `.env` as `SLACK_APP_TOKEN` / `SLACK_BOT_TOKEN` (gitignored, same
+   treatment as `secrets/`).
+
+DM the bot in Slack once it's running — each DM channel becomes its own conversation
+with full history, same as a terminal session.
+
+## Running persistently
+
+All three services (`postgres`, `app`, `slack`) have `restart: unless-stopped`, so
+after one `docker compose up -d` Docker restarts anything that crashes on its own — no
+need to re-run `docker compose up` by hand. To also survive a full Mac reboot, enable
+Docker Desktop's own "Start Docker Desktop when you sign in" preference (Docker
+Desktop → Settings → General) — that's an application-level preference for the user to
+set, not something this repo controls.
