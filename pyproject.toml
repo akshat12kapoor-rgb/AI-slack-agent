@@ -12,6 +12,7 @@ dependencies = [
     "sqlalchemy>=2.0",
     "psycopg[binary]>=3.2",
     "structlog>=24.4",
+    "google-api-python-client>=2.149",
 ]
 
 [project.optional-dependencies]

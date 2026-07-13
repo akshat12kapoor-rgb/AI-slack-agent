@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 
+from app.config.settings import get_settings
 from app.tools.base import Tool
 from app.tools.calendar.providers.base import CalendarProvider
 from app.tools.calendar.providers.mock_provider import MockCalendarProvider
@@ -74,7 +75,16 @@ class DeleteEventTool(Tool):
         return DeleteResult(deleted=deleted, event_id=args.event_id)
 
 
-_provider = MockCalendarProvider()
+def _build_provider() -> CalendarProvider:
+    settings = get_settings()
+    if settings.calendar_provider == "google":
+        from app.tools.calendar.providers.google_provider import GoogleCalendarProvider
+
+        return GoogleCalendarProvider(settings.google_token_path)
+    return MockCalendarProvider()
+
+
+_provider = _build_provider()
 
 list_events_tool = ListEventsTool(_provider)
 create_event_tool = CreateEventTool(_provider)

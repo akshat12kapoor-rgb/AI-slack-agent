@@ -5,7 +5,8 @@ A modular, local-first Personal AI OS running entirely on Ollama. See
 
 ## Milestone 1
 
-Terminal → Core Agent → Ollama → Calendar Tool (mock) → natural-language response.
+Terminal → Core Agent → Ollama → Calendar Tool → natural-language response, against
+your real Google Calendar.
 
 ## Prerequisites
 
@@ -14,6 +15,18 @@ Terminal → Core Agent → Ollama → Calendar Tool (mock) → natural-language
   ollama pull qwen2.5:7b
   ```
 - Docker + Docker Compose.
+- A Google Cloud project with the Calendar API enabled and an OAuth "Desktop app"
+  client — copy its downloaded JSON to `secrets/credentials.json` (gitignored), then
+  run the one-time consent flow on the host (not in Docker — it needs a real browser):
+  ```
+  python3 -m venv .oauth-venv
+  .oauth-venv/bin/pip install google-auth-oauthlib google-api-python-client
+  .oauth-venv/bin/python scripts/google_calendar_auth.py
+  ```
+  This saves `secrets/token.json`, which the app reads at runtime. See
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#google-oauth-setup-one-time-per-machine)
+  for details. Without this, set `CALENDAR_PROVIDER=mock` to use an in-memory fake
+  calendar instead.
 
 ## Run it
 

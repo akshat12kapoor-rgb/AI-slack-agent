@@ -1,8 +1,12 @@
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from app.config.settings import get_settings
 
 
 def build_system_prompt() -> str:
-    now = datetime.now(timezone.utc)
+    tz_name = get_settings().user_timezone
+    now = datetime.now(ZoneInfo(tz_name))
     return (
         "You are a helpful personal assistant with access to tools. "
         "Use tools whenever the user's request needs current data or an action performed; "
@@ -21,6 +25,10 @@ def build_system_prompt() -> str:
         "the tool in the same turn instead of describing what you are about to do."
         "When a tool result is provided back to you, summarize it for the user conversationally "
         "instead of dumping raw data. "
-        f"The current date and time is {now.isoformat()} (UTC). "
-        "Compute date ranges (e.g. 'today', 'tomorrow afternoon') relative to this."
+        f"The user's timezone is {tz_name}. The current date and time there is "
+        f"{now.isoformat()}. When the user says a time or date (e.g. '8 AM', 'today', "
+        f"'tomorrow afternoon'), they mean it in {tz_name}, not UTC — compute the range in "
+        f"{tz_name} and pass datetimes to tools with that timezone's correct UTC offset "
+        f"(the offset shown in the current time above), never a bare or UTC offset unless "
+        f"{tz_name} actually is UTC."
     )

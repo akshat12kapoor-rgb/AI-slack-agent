@@ -24,11 +24,14 @@ services:
       OLLAMA_HOST: http://host.docker.internal:11434
       OLLAMA_MODEL: qwen2.5:7b
       LOG_LEVEL: INFO
+      USER_TIMEZONE: Asia/Kolkata
+      CALENDAR_PROVIDER: google
     ports:
       - "8000:8000"
     volumes:
       - ../app:/srv/app/app
       - ../tests:/srv/app/tests
+      - ../secrets:/srv/app/secrets
     depends_on:
       postgres:
         condition: service_healthy

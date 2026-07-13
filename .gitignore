@@ -7,3 +7,5 @@ venv/
 .pytest_cache/
 .DS_Store
 postgres_data/
+secrets/
+.oauth-venv/

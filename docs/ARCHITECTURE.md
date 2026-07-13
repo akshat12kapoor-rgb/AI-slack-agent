@@ -92,6 +92,17 @@ Tool-agnostic:
 
 No Tool or Workflow talks to the database directly; only these repositories do.
 
+## User timezone
+
+`build_system_prompt()` (`app/agent/prompts.py`) tells the model the current time in
+`Settings.user_timezone` (env var `USER_TIMEZONE`, an IANA name, default `"UTC"`) and
+instructs it to resolve relative expressions ("8 AM", "tomorrow afternoon") in that
+timezone, passing the matching UTC offset to tools. Without this, the model only knew
+the current time in UTC and computed "8 AM tomorrow" as 08:00 UTC — which is 1:30 PM in
+`Asia/Kolkata`, not 8 AM local time as the user meant. This is user-level context, not
+calendar-specific knowledge, so it lives in the Core Agent's prompt, not in the
+Calendar Tool.
+
 ## Known model-quality limitation
 
 `qwen2.5:7b` sometimes asks the user "shall I proceed?" in plain text before calling a
@@ -106,14 +117,50 @@ practical to run locally.
 
 ## Milestone 1 (current)
 
-Terminal → Core Agent (FastAPI) → Ollama → Calendar Tool (mock provider) → response.
-Calendar backend is `MockCalendarProvider` (in-memory, seeded with fake events) behind
-`CalendarProvider` (`app/tools/calendar/providers/base.py`). Swapping in real Google
-Calendar OAuth later means writing a `GoogleCalendarProvider` behind the same interface
-— no changes to `CalendarTool`, the registry, or the Core Agent.
+Terminal → Core Agent (FastAPI) → Ollama → Calendar Tool → response, against the
+user's real Google Calendar.
 
 Supported requests: list today's events, check tomorrow-afternoon availability,
 schedule a meeting (requires approval), delete a meeting (requires approval).
+
+### Calendar provider
+
+`CalendarTool` (`app/tools/calendar/calendar_tool.py`) is wired to a provider chosen at
+import time by `_build_provider()`, based on `Settings.calendar_provider`
+(`app/config/settings.py`, env var `CALENDAR_PROVIDER`, default `"mock"`):
+
+- `mock` → `MockCalendarProvider` (in-memory, seeded fake events) — the default, so
+  tests and any local dev without Google credentials work with zero setup.
+- `google` → `GoogleCalendarProvider` (`app/tools/calendar/providers/google_provider.py`)
+  — the real Google Calendar API v3, operating on the user's `primary` calendar.
+  `CalendarTool`, the registry, and the Core Agent needed **zero changes** to support
+  this — proving out the abstraction boundary that was the point of shipping the mock
+  first.
+
+`docker-compose.yml` sets `CALENDAR_PROVIDER=google` for the running app.
+
+### Google OAuth setup (one-time, per machine)
+
+Google credentials live outside git, under `secrets/` (gitignored):
+- `secrets/credentials.json` — OAuth "Desktop app" client, from Google Cloud Console.
+- `secrets/token.json` — produced by the one-time consent flow below; contains the
+  refresh token `GoogleCalendarProvider` uses at runtime (and re-persists after any
+  access-token refresh, so the container doesn't need re-consent on restart).
+
+The consent flow (`InstalledAppFlow.run_local_server()`) needs a real browser and a
+real localhost port, so it runs on the **host**, not in Docker, via a throwaway venv
+(the app's own dependencies target Python 3.12; this one-off script is fine on
+whatever Python is on the host):
+
+```
+python3 -m venv .oauth-venv
+.oauth-venv/bin/pip install google-auth-oauthlib google-api-python-client
+.oauth-venv/bin/python scripts/google_calendar_auth.py
+```
+
+Scope used is `https://www.googleapis.com/auth/calendar.events` — enough for
+list/create/update/delete on events, without full calendar management access. The
+script's self-test lists the next 5 upcoming events on success.
 
 ## Repository layout
 

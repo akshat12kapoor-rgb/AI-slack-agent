@@ -10,6 +10,11 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5:7b"
     database_url: str = "postgresql+psycopg://jarvis:jarvis@localhost:5432/jarvis"
     log_level: str = "INFO"
+    user_timezone: str = "UTC"
+
+    calendar_provider: str = "mock"
+    google_credentials_path: str = "secrets/credentials.json"
+    google_token_path: str = "secrets/token.json"
 
 
 @lru_cache
