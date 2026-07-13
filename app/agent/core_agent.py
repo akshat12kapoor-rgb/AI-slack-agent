@@ -1,0 +1,145 @@
+import json
+from dataclasses import dataclass
+from typing import Literal
+
+import structlog
+
+from app.agent.prompts import build_system_prompt
+from app.llm.base import LLMClient
+from app.memory.confirmation_store import ConfirmationStore
+from app.memory.conversation_store import ConversationStore
+from app.tools.base import Tool
+from app.tools.registry import ToolRegistry
+
+logger = structlog.get_logger(__name__)
+
+MAX_TOOL_ITERATIONS = 5
+
+
+@dataclass
+class AgentTurnResult:
+    type: Literal["message", "confirmation_required"]
+    content: str | None = None
+    confirmation_id: str | None = None
+    tool_name: str | None = None
+    tool_args: dict | None = None
+    summary: str | None = None
+
+
+class CoreAgent:
+    """Owns intent -> tool decision -> execution -> response. Knows tools exist and
+    that some require approval; knows nothing about what any specific tool does
+    (e.g. calendars, email) — that knowledge lives entirely in the Tool implementations.
+    """
+
+    def __init__(
+        self,
+        llm: LLMClient,
+        tool_registry: ToolRegistry,
+        conversation_store: ConversationStore,
+        confirmation_store: ConfirmationStore,
+    ):
+        self._llm = llm
+        self._tools = tool_registry
+        self._conversations = conversation_store
+        self._confirmations = confirmation_store
+
+    def handle_message(self, conversation_id: str, user_message: str) -> AgentTurnResult:
+        self._conversations.append_message(conversation_id, "user", user_message)
+        history = self._conversations.get_history(conversation_id)
+        messages = [{"role": "system", "content": build_system_prompt()}, *history]
+
+        result = self._run_tool_loop(conversation_id, messages)
+        if result.type == "message":
+            self._conversations.append_message(conversation_id, "assistant", result.content or "")
+        return result
+
+    def resolve_confirmation(self, confirmation_id: str, approved: bool) -> AgentTurnResult:
+        confirmation = self._confirmations.get(confirmation_id)
+        if confirmation is None:
+            return AgentTurnResult(type="message", content="That confirmation no longer exists.")
+        if confirmation.status != "pending":
+            return AgentTurnResult(
+                type="message", content="That confirmation was already resolved."
+            )
+
+        self._confirmations.resolve(confirmation_id, approved)
+        tool = self._tools.get(confirmation.tool_name)
+
+        if approved and tool is not None:
+            tool_result_content = self._execute_tool(tool, confirmation.tool_args)
+        else:
+            tool_result_content = json.dumps(
+                {"cancelled": True, "reason": "User did not approve this action."}
+            )
+
+        self._conversations.append_tool_call(
+            confirmation.conversation_id, confirmation.tool_name, confirmation.tool_args
+        )
+        self._conversations.append_tool_result(
+            confirmation.conversation_id, confirmation.tool_name, tool_result_content
+        )
+
+        messages = [
+            {"role": "system", "content": build_system_prompt()},
+            *self._conversations.get_history(confirmation.conversation_id),
+        ]
+        response = self._llm.chat(messages)
+        content = response.content or "Done."
+        self._conversations.append_message(confirmation.conversation_id, "assistant", content)
+        return AgentTurnResult(type="message", content=content)
+
+    def _run_tool_loop(self, conversation_id: str, messages: list[dict]) -> AgentTurnResult:
+        for _ in range(MAX_TOOL_ITERATIONS):
+            response = self._llm.chat(messages, tools=self._tools.get_tool_schemas())
+
+            if not response.tool_calls:
+                return AgentTurnResult(type="message", content=response.content or "")
+
+            call = response.tool_calls[0]
+            tool = self._tools.get(call.name)
+
+            if tool is None:
+                logger.warning("unknown_tool_requested", tool_name=call.name)
+                messages.append(
+                    {"role": "tool", "name": call.name, "content": json.dumps({"error": "unknown tool"})}
+                )
+                continue
+
+            if tool.requires_approval:
+                summary = self._summarize_tool_call(tool, call.arguments)
+                confirmation = self._confirmations.create(
+                    conversation_id, call.name, call.arguments, summary
+                )
+                return AgentTurnResult(
+                    type="confirmation_required",
+                    confirmation_id=confirmation.id,
+                    tool_name=call.name,
+                    tool_args=call.arguments,
+                    summary=summary,
+                )
+
+            tool_result_content = self._execute_tool(tool, call.arguments)
+            self._conversations.append_tool_call(conversation_id, call.name, call.arguments)
+            self._conversations.append_tool_result(conversation_id, call.name, tool_result_content)
+            messages.append(
+                {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": call.name, "arguments": call.arguments}}]}
+            )
+            messages.append({"role": "tool", "name": call.name, "content": tool_result_content})
+
+        logger.warning("tool_loop_exhausted", conversation_id=conversation_id)
+        return AgentTurnResult(
+            type="message", content="I wasn't able to finish that request — could you rephrase it?"
+        )
+
+    def _summarize_tool_call(self, tool: Tool, arguments: dict) -> str:
+        return f"{tool.description}\nArguments: {json.dumps(arguments, default=str)}"
+
+    def _execute_tool(self, tool: Tool, arguments: dict) -> str:
+        try:
+            args = tool.input_schema(**arguments)
+            result = tool.execute(args)
+            return result.model_dump_json()
+        except Exception as exc:  # noqa: BLE001 - fed back to the LLM as tool output, not raised
+            logger.error("tool_execution_failed", tool_name=tool.name, error=str(exc))
+            return json.dumps({"error": str(exc)})
