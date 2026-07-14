@@ -16,8 +16,6 @@ class Settings(BaseSettings):
     default_account: str = "personal"
 
     calendar_provider: str = "mock"
-    google_credentials_path: str = "secrets/credentials.json"
-    google_token_path: str = "secrets/token.json"
 
     slack_bot_token: str = ""
     slack_app_token: str = ""

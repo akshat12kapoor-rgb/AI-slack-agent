@@ -78,9 +78,11 @@ class DeleteEventTool(Tool):
 def _build_provider() -> CalendarProvider:
     settings = get_settings()
     if settings.calendar_provider == "google":
+        from app.accounts.registry import get_account_registry
         from app.tools.calendar.providers.google_provider import GoogleCalendarProvider
 
-        return GoogleCalendarProvider(settings.google_token_path)
+        account = get_account_registry().get(settings.default_account)
+        return GoogleCalendarProvider(account)
     return MockCalendarProvider()
 
 

@@ -1,15 +1,13 @@
 from datetime import datetime, timezone
-from pathlib import Path
 
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
+from app.accounts.google_auth import get_google_credentials
+from app.accounts.models import Account
 from app.tools.calendar.providers.base import CalendarProvider
 from app.tools.calendar.schemas import CreateEventArgs, Event, UpdateEventArgs
 
-SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
 CALENDAR_ID = "primary"
 
 
@@ -31,19 +29,15 @@ def _to_event(item: dict) -> Event:
 
 class GoogleCalendarProvider(CalendarProvider):
     """Real Google Calendar backend, behind the same CalendarProvider interface
-    MockCalendarProvider implements. Operates on the user's primary calendar.
+    MockCalendarProvider implements. Operates on the given account's primary calendar.
 
-    Expects an already-authorized token file (see scripts/google_calendar_auth.py)
-    at token_path — this class only refreshes an existing token, it never runs
-    the interactive consent flow itself.
+    Expects an already-authorized token file for this account (see
+    scripts/google_calendar_auth.py) — this class only refreshes an existing token,
+    it never runs the interactive consent flow itself.
     """
 
-    def __init__(self, token_path: str):
-        self._token_path = Path(token_path)
-        creds = Credentials.from_authorized_user_file(str(self._token_path), SCOPES)
-        if creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-            self._token_path.write_text(creds.to_json())
+    def __init__(self, account: Account):
+        creds = get_google_credentials(account)
         self._service = build("calendar", "v3", credentials=creds, cache_discovery=False)
 
     def list_events(self, start: datetime, end: datetime) -> list[Event]:
