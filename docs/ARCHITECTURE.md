@@ -148,13 +148,18 @@ import time by `_build_provider()`, based on `Settings.calendar_provider`
 
 `docker-compose.yml` sets `CALENDAR_PROVIDER=google` for the running app.
 
-### Google OAuth setup (one-time, per machine)
+### Google OAuth setup (one-time, per account)
 
-Google credentials live outside git, under `secrets/` (gitignored):
-- `secrets/credentials.json` — OAuth "Desktop app" client, from Google Cloud Console.
-- `secrets/token.json` — produced by the one-time consent flow below; contains the
-  refresh token `GoogleCalendarProvider` uses at runtime (and re-persists after any
-  access-token refresh, so the container doesn't need re-consent on restart).
+Accounts are configured in `config/accounts.json` (tracked in git — it's metadata:
+id/label/email/token_path, never a secret). Google credentials themselves live outside
+git, under `secrets/` (gitignored):
+- `secrets/credentials.json` — one OAuth "Desktop app" client from Google Cloud
+  Console, reused across *every* account (see `app/accounts/`) — you just sign into a
+  different Google account in the browser each time you authorize a new one.
+- `secrets/<account_id>_token.json` (e.g. `secrets/token.json` for the original
+  `personal` account) — produced by the consent flow below; contains the refresh token
+  `get_google_credentials()` (`app/accounts/google_auth.py`) uses at runtime, shared by
+  every Google-backed provider (Calendar, Gmail, ...) for that account.
 
 The consent flow (`InstalledAppFlow.run_local_server()`) needs a real browser and a
 real localhost port, so it runs on the **host**, not in Docker, via a throwaway venv
@@ -164,12 +169,23 @@ whatever Python is on the host):
 ```
 python3 -m venv .oauth-venv
 .oauth-venv/bin/pip install google-auth-oauthlib google-api-python-client
-.oauth-venv/bin/python scripts/google_calendar_auth.py
+.oauth-venv/bin/python scripts/google_account_auth.py --account personal
 ```
 
-Scope used is `https://www.googleapis.com/auth/calendar.events` — enough for
-list/create/update/delete on events, without full calendar management access. The
-script's self-test lists the next 5 upcoming events on success.
+To connect a new account (e.g. `university`, `work`), add an entry to
+`config/accounts.json` first, then run the same script with `--account <that id>`.
+
+The script requests one fixed scope union (`calendar.events`, `gmail.readonly`,
+`gmail.modify`, `gmail.compose`, `gmail.send`) regardless of which capabilities are
+wired up yet, so one consent per account covers Calendar and every current/near-future
+Gmail tool — no re-auth churn every time a new Gmail tool is added. Note: a token
+minted before this scope union existed (e.g. the original `personal` token, granted
+`calendar.events` only) keeps working for what it already has — `get_google_credentials()`
+refreshes using whatever scopes are actually recorded on that token, never a broader
+list than what was granted, since Google rejects a refresh that asks for more than the
+refresh_token was issued for. To add Gmail access to an already-connected account,
+re-run the consent script for that account id and approve the new scopes when Google's
+consent screen shows them.
 
 ## Repository layout
 

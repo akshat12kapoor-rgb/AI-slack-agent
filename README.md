@@ -21,7 +21,7 @@ your real Google Calendar.
   ```
   python3 -m venv .oauth-venv
   .oauth-venv/bin/pip install google-auth-oauthlib google-api-python-client
-  .oauth-venv/bin/python scripts/google_calendar_auth.py
+  .oauth-venv/bin/python scripts/google_account_auth.py --account personal
   ```
   This saves `secrets/token.json`, which the app reads at runtime. See
   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#google-oauth-setup-one-time-per-machine)
