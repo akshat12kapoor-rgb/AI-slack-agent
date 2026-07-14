@@ -8,6 +8,10 @@ class Settings(BaseSettings):
 
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:7b"
+    # Grows with the tool count -- the full tool schema list is sent on every
+    # call, and a 7B local model gets noticeably slower to process as it grows.
+    # See ARCHITECTURE.md's "Tool-count vs. latency" note.
+    ollama_timeout_seconds: float = 300.0
     database_url: str = "postgresql+psycopg://jarvis:jarvis@localhost:5432/jarvis"
     log_level: str = "INFO"
     user_timezone: str = "UTC"

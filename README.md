@@ -3,10 +3,12 @@
 A modular, local-first Personal AI OS running entirely on Ollama. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and current state.
 
-## Milestone 1
+## Capabilities
 
-Terminal → Core Agent → Ollama → Calendar Tool → natural-language response, against
-your real Google Calendar.
+Terminal / Slack → Core Agent → Ollama → Calendar + Gmail Tools → natural-language
+response, against your real Google account(s). See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the account abstraction and full tool
+list (`gmail_search`, the `gmail_find_*` insight tools, unsubscribe, etc.).
 
 ## Prerequisites
 
@@ -15,18 +17,23 @@ your real Google Calendar.
   ollama pull qwen2.5:7b
   ```
 - Docker + Docker Compose.
-- A Google Cloud project with the Calendar API enabled and an OAuth "Desktop app"
-  client — copy its downloaded JSON to `secrets/credentials.json` (gitignored), then
-  run the one-time consent flow on the host (not in Docker — it needs a real browser):
+- A Google Cloud project with the **Calendar API** and **Gmail API** both enabled
+  (Console → APIs & Services → Library → enable each), and an OAuth "Desktop app"
+  client — copy its downloaded JSON to `secrets/credentials.json` (gitignored).
+- Accounts are listed in `config/accounts.json` (tracked — it's metadata, not secrets).
+  For each account listed there, run the one-time consent flow on the host (not in
+  Docker — it needs a real browser):
   ```
   python3 -m venv .oauth-venv
   .oauth-venv/bin/pip install google-auth-oauthlib google-api-python-client
   .oauth-venv/bin/python scripts/google_account_auth.py --account personal
   ```
-  This saves `secrets/token.json`, which the app reads at runtime. See
-  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#google-oauth-setup-one-time-per-machine)
-  for details. Without this, set `CALENDAR_PROVIDER=mock` to use an in-memory fake
-  calendar instead.
+  This requests Calendar + Gmail scopes together and saves the token to that account's
+  configured path. See
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#google-oauth-setup-one-time-per-account)
+  for details, including how to add a second account (university, work, ...). Without
+  this, set `CALENDAR_PROVIDER=mock` / `GMAIL_PROVIDER=mock` to use in-memory fakes
+  instead.
 
 ## Run it
 
@@ -55,9 +62,13 @@ Try:
 - "Am I free tomorrow afternoon?"
 - "Schedule a meeting tomorrow at 2 PM."
 - "Delete tomorrow's meeting."
+- "What unread emails do I have in my personal account?"
+- "Find any newsletters in my inbox and unsubscribe from them."
+- "Do I have any emails with a deadline coming up?"
 
-Creating, updating, or deleting events requires confirmation before it takes effect —
-`y`/`n` in the terminal, Approve/Reject buttons in Slack.
+Creating/updating/deleting events, and anything that changes your inbox (archive,
+label, delete, draft, forward, unsubscribe), requires confirmation before it takes
+effect — `y`/`n` in the terminal, Approve/Reject buttons in Slack.
 
 ## Slack setup
 

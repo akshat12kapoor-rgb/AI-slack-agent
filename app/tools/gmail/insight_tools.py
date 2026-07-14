@@ -26,7 +26,9 @@ def _default_criteria(account: str) -> SearchCriteria:
 
 def _build_llm_client() -> LLMClient:
     settings = get_settings()
-    return OllamaClient(host=settings.ollama_host, model=settings.ollama_model)
+    return OllamaClient(
+        host=settings.ollama_host, model=settings.ollama_model, timeout=settings.ollama_timeout_seconds
+    )
 
 
 _llm_client = _build_llm_client()

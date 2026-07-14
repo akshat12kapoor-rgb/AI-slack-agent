@@ -210,6 +210,89 @@ refresh_token was issued for. To add Gmail access to an already-connected accoun
 re-run the consent script for that account id and approve the new scopes when Google's
 consent screen shows them.
 
+## Phase 2 — Account abstraction + Gmail
+
+Adds Gmail as a second capability, on top of a new account abstraction
+(`app/accounts/`) designed so both Calendar and Gmail — and any future account-scoped
+capability — share one OAuth flow per real-world Google account rather than each
+capability reinventing it.
+
+### Account abstraction
+
+`Account` (`app/accounts/models.py`): `id` (short slug, e.g. `"personal"` — the value
+Gmail tools accept), `label`, `email`, `token_path`. `AccountRegistry`
+(`app/accounts/registry.py`) loads `config/accounts.json` and resolves accounts by id;
+`get_account_registry()` is cached like `get_settings()`/`get_tool_registry()` already
+are. `get_google_credentials(account)` (`app/accounts/google_auth.py`) is the shared
+load/refresh/persist logic both `GoogleCalendarProvider` and `GoogleGmailProvider`
+call — see "Google OAuth setup" above.
+
+Calendar deliberately stays single-account for now (resolves `Settings.default_account`
+at import time, same as before) — only its credential-loading code was unified, not its
+tool schemas. Gmail is the first genuinely multi-account capability: every Gmail tool
+takes `account` as an input field and resolves its provider **per call**, lazily, via
+`get_gmail_provider()` (`app/tools/gmail/provider_factory.py`) — the key structural
+difference from Calendar's single eager provider built at import time. The LLM learns
+which account ids are valid from `build_system_prompt()` (`app/agent/prompts.py`),
+which lists configured accounts the same way it already surfaces `user_timezone` —
+generic user-context, not Gmail-specific, so this doesn't touch the Core Agent itself.
+
+### Gmail tools
+
+21 tools across `app/tools/gmail/{read,summarize,insight,mutate,compose,unsubscribe}_tools.py`,
+all auto-discovered by the same `ToolRegistry.discover()` Calendar already uses — zero
+registry or Core Agent changes. Every mutating tool (`gmail_archive`, `gmail_mark_read`,
+`gmail_add_label`, `gmail_remove_label`, `gmail_delete`, `gmail_draft_reply`,
+`gmail_forward`, `gmail_unsubscribe`, `gmail_bulk_unsubscribe`) sets
+`requires_approval = True`; the existing generic approval gate needed no changes either.
+`gmail_delete` moves to Trash, not permanent erasure.
+
+Nearly every read-shaped tool (`gmail_list_unread`, `gmail_search`,
+`gmail_summarize_today`/`_range`, all six `gmail_find_*`) is really
+`provider.search()` with different `SearchCriteria` defaults, not separate provider
+logic. `EmailSummary` (list/search results) never carries the full body — only
+`gmail_read_email` does, via `EmailDetail`, and even then the body is HTML-stripped and
+truncated (~4000 chars) at the provider layer. `GoogleGmailProvider.search()`/list
+calls always fetch Gmail's `format="metadata"` (headers + Gmail's own `snippet`), never
+the full message.
+
+The six `gmail_find_*` tools (`app/tools/gmail/insight_tools.py`) use a shared
+heuristic-then-LLM-fallback engine (`app/tools/gmail/classification.py`): cheap
+deterministic checks (keywords, sender patterns, structural signals like "sent by the
+account owner and aged past N days") decide the clear cases for free; only genuinely
+ambiguous candidates go into **one batched** LLM call — never one call per email — fed
+only sender/subject/snippet, never full bodies. This is a Tool calling `LLMClient`
+directly inside its own `execute()`, entirely separate from the Core Agent's own
+tool-calling loop; the Core Agent stays unaware it happens.
+
+Newsletter detection (`app/tools/gmail/newsletter.py`) is pure logic against RFC 2369
+`List-Unsubscribe`/`List-Id` headers — deliberately not sender-pattern guessing.
+`gmail_unsubscribe`/`_bulk_unsubscribe` parse `List-Unsubscribe` (+ RFC 8058
+`List-Unsubscribe-Post` for one-click) to either POST/GET the exact URL found in that
+message's own headers, or send a `mailto:` unsubscribe request via
+`GmailProvider.send_email()` — the one capability not otherwise needed by any other
+tool.
+
+### Gmail provider
+
+Same `mock`/`google` switch as Calendar, via `Settings.gmail_provider`
+(env var `GMAIL_PROVIDER`, default `"mock"`). `MockGmailProvider` (in-memory, seeded
+with a varied fake inbox — an actionable request, a newsletter, an invoice, a travel
+confirmation, a sent-awaiting-reply message) is the default so tests and local dev work
+with zero setup. `GoogleGmailProvider` (`app/tools/gmail/providers/google_provider.py`)
+is the real Gmail API v1 implementation; `docker-compose.yml` sets
+`GMAIL_PROVIDER=google` for the running app.
+
+Two real bugs caught only by testing against a real inbox, not synthetic data:
+- HTML body extraction left `<style>`/`<script>` block *contents* behind as visible
+  text — a plain tag-strip only removes the tags, not what's between them. Now strips
+  those blocks entirely first, and HTML-unescapes the result (`&nbsp;` etc.).
+- With 25 tools now registered (21 Gmail + 4 Calendar), the full tool schema sent on
+  every `/chat` call got large enough that some real requests exceeded the Ollama
+  client's original 120s timeout — bumped to a configurable
+  `Settings.ollama_timeout_seconds` (default 300s). See "Tool-count vs. latency" above;
+  this will need revisiting again as more tools are added.
+
 ## Repository layout
 
 Only directories that are actually populated exist; the rest of the long-term shape

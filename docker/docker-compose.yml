@@ -28,6 +28,7 @@ services:
       LOG_LEVEL: INFO
       USER_TIMEZONE: Asia/Kolkata
       CALENDAR_PROVIDER: google
+      GMAIL_PROVIDER: google
     ports:
       - "8000:8000"
     volumes:

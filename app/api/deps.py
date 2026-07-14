@@ -20,7 +20,9 @@ def get_tool_registry() -> ToolRegistry:
 @lru_cache
 def get_llm_client() -> OllamaClient:
     settings = get_settings()
-    return OllamaClient(host=settings.ollama_host, model=settings.ollama_model)
+    return OllamaClient(
+        host=settings.ollama_host, model=settings.ollama_model, timeout=settings.ollama_timeout_seconds
+    )
 
 
 def get_core_agent(session: Session = Depends(get_session)) -> CoreAgent:
