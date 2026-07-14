@@ -1,0 +1,10 @@
+{
+  "accounts": [
+    {
+      "id": "personal",
+      "label": "Personal Google Account",
+      "email": "akshat12kapoor@gmail.com",
+      "token_path": "secrets/token.json"
+    }
+  ]
+}

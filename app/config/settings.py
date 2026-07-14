@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     user_timezone: str = "UTC"
 
+    accounts_config_path: str = "config/accounts.json"
+    default_account: str = "personal"
+
     calendar_provider: str = "mock"
     google_credentials_path: str = "secrets/credentials.json"
     google_token_path: str = "secrets/token.json"
