@@ -57,6 +57,26 @@ class SearchCriteria(BaseModel):
     max_results: int = Field(default=20, description="Maximum number of emails to return")
 
 
+class ListUnreadArgs(BaseModel):
+    account: str = Field(description="Which account to check, e.g. 'personal', 'work'.")
+    max_results: int = Field(default=20, description="Maximum number of emails to return")
+
+
+class ReadEmailArgs(BaseModel):
+    account: str = Field(description="Which account this email belongs to.")
+    message_id: str = Field(description="Email id, from a prior list/search result")
+
+
+class SummarizeTodayArgs(BaseModel):
+    account: str = Field(description="Which account to summarize, e.g. 'personal', 'work'.")
+
+
+class SummarizeRangeArgs(BaseModel):
+    account: str = Field(description="Which account to summarize, e.g. 'personal', 'work'.")
+    date_from: datetime = Field(description="Start of the range, ISO 8601")
+    date_to: datetime = Field(description="End of the range, ISO 8601")
+
+
 class DraftResult(BaseModel):
     draft_id: str
     to: str

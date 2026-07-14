@@ -1,7 +1,20 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from app.accounts.registry import get_account_registry
 from app.config.settings import get_settings
+
+
+def _describe_accounts() -> str:
+    accounts = get_account_registry().all()
+    if not accounts:
+        return "No accounts are currently configured."
+    listing = "; ".join(f"'{a.id}' ({a.label}, {a.email})" for a in accounts)
+    return (
+        f"Configured accounts: {listing}. Any tool with an `account` field expects one "
+        "of these ids exactly — if the user doesn't say which account and there's more "
+        "than one configured, ask which one they mean rather than guessing."
+    )
 
 
 def build_system_prompt() -> str:
@@ -30,5 +43,6 @@ def build_system_prompt() -> str:
         f"'tomorrow afternoon'), they mean it in {tz_name}, not UTC — compute the range in "
         f"{tz_name} and pass datetimes to tools with that timezone's correct UTC offset "
         f"(the offset shown in the current time above), never a bare or UTC offset unless "
-        f"{tz_name} actually is UTC."
+        f"{tz_name} actually is UTC. "
+        f"{_describe_accounts()}"
     )

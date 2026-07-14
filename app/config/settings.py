@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     default_account: str = "personal"
 
     calendar_provider: str = "mock"
+    gmail_provider: str = "mock"
 
     slack_bot_token: str = ""
     slack_app_token: str = ""
