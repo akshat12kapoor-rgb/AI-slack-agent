@@ -54,10 +54,18 @@ def get_credentials(token_path: pathlib.Path) -> Credentials:
     if token_path.exists():
         creds = Credentials.from_authorized_user_file(str(token_path))
 
-    if creds and creds.valid:
+    # A still-valid (or refreshable) token is only good enough if it was actually
+    # granted every scope we want now -- otherwise "valid" just means valid for
+    # its old, narrower scope set, and silently reusing it would skip consent for
+    # the new ones entirely (this bit us once already: re-running this script
+    # against an already-Calendar-authorized account did nothing, because the old
+    # calendar-only token was still valid).
+    has_all_scopes = creds is not None and set(SCOPES).issubset(set(creds.scopes or []))
+
+    if creds and creds.valid and has_all_scopes:
         return creds
 
-    if creds and creds.expired and creds.refresh_token:
+    if creds and creds.expired and creds.refresh_token and has_all_scopes:
         creds.refresh(Request())
     else:
         if not CREDENTIALS_PATH.exists():
