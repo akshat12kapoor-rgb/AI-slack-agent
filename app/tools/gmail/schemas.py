@@ -77,6 +77,10 @@ class SummarizeRangeArgs(BaseModel):
     date_to: datetime = Field(description="End of the range, ISO 8601")
 
 
+class FindArgs(BaseModel):
+    account: str = Field(description="Which account to search, e.g. 'personal', 'work'.")
+
+
 class DraftResult(BaseModel):
     draft_id: str
     to: str
