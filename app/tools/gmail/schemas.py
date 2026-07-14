@@ -81,6 +81,51 @@ class FindArgs(BaseModel):
     account: str = Field(description="Which account to search, e.g. 'personal', 'work'.")
 
 
+class ArchiveArgs(BaseModel):
+    account: str = Field(description="Which account this email belongs to.")
+    message_id: str = Field(description="Email id, from a prior list/search result")
+
+
+class MarkReadArgs(BaseModel):
+    account: str = Field(description="Which account this email belongs to.")
+    message_id: str = Field(description="Email id, from a prior list/search result")
+    read: bool = Field(description="True to mark as read, false to mark as unread")
+
+
+class LabelArgs(BaseModel):
+    account: str = Field(description="Which account this email belongs to.")
+    message_id: str = Field(description="Email id, from a prior list/search result")
+    label: str = Field(description="Gmail label name, e.g. 'IMPORTANT', 'FOLLOWUP'")
+
+
+class DeleteEmailArgs(BaseModel):
+    account: str = Field(description="Which account this email belongs to.")
+    message_id: str = Field(description="Email id, from a prior list/search result")
+
+
+class DraftReplyArgs(BaseModel):
+    account: str = Field(description="Which account this email belongs to.")
+    message_id: str = Field(description="Id of the email being replied to")
+    body: str = Field(description="Body text of the reply")
+
+
+class ForwardArgs(BaseModel):
+    account: str = Field(description="Which account this email belongs to.")
+    message_id: str = Field(description="Id of the email to forward")
+    to: str = Field(description="Recipient email address")
+    note: str | None = Field(default=None, description="Optional note to add above the forwarded content")
+
+
+class UnsubscribeArgs(BaseModel):
+    account: str = Field(description="Which account this email belongs to.")
+    message_id: str = Field(description="Id of the newsletter email to unsubscribe from")
+
+
+class BulkUnsubscribeArgs(BaseModel):
+    account: str = Field(description="Which account these emails belong to.")
+    message_ids: list[str] = Field(description="Ids of the newsletter emails to unsubscribe from")
+
+
 class DraftResult(BaseModel):
     draft_id: str
     to: str
@@ -90,3 +135,7 @@ class DraftResult(BaseModel):
 class MutationResult(BaseModel):
     success: bool
     message_id: str
+
+
+class BulkMutationResult(BaseModel):
+    results: list[MutationResult]

@@ -103,6 +103,7 @@ class MockGmailProvider(GmailProvider):
             m.id: m for m in (initial_messages if initial_messages is not None else _seed_messages())
         }
         self._drafts: dict[str, DraftResult] = {}
+        self.sent: list[dict] = []
 
     def _to_summary(self, msg: _MockMessage) -> EmailSummary:
         return EmailSummary(
@@ -204,6 +205,10 @@ class MockGmailProvider(GmailProvider):
 
     def forward(self, message_id: str, to: str, note: str | None = None) -> bool:
         return message_id in self._messages
+
+    def send_email(self, to: str, subject: str, body: str) -> bool:
+        self.sent.append({"to": to, "subject": subject, "body": body})
+        return True
 
     def list_labels(self) -> list[str]:
         labels: set[str] = set()

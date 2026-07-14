@@ -52,5 +52,11 @@ class GmailProvider(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def send_email(self, to: str, subject: str, body: str) -> bool:
+        """Sends a standalone email (not a reply/forward of an existing message).
+        Currently only used by gmail_unsubscribe's mailto: path."""
+        raise NotImplementedError
+
+    @abstractmethod
     def list_labels(self) -> list[str]:
         raise NotImplementedError

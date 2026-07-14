@@ -124,6 +124,29 @@ practical effect is an occasional extra turn ("yes, delete it") before the model
 issues the tool call. Worth revisiting if a stronger tool-calling model becomes
 practical to run locally.
 
+It also still sometimes calls a mutating tool with a guessed or empty id instead of
+looking the real one up first via the matching read/search tool, even though the
+system prompt explicitly tells it not to (`app/agent/prompts.py`). This isn't
+dangerous — the tool call fails cleanly against a nonexistent id rather than
+silently mutating the wrong thing — but it's an extra round trip. In practice this
+resolves itself once the real id is already in conversation history (e.g. after
+listing emails/events earlier in the same conversation) — see the persisted
+tool-call/tool-result rows described above.
+
+## Tool-count vs. latency
+
+Every `/chat` call sends the *entire* tool schema list to Ollama
+(`ToolRegistry.get_tool_schemas()`), regardless of which tools the request actually
+needs — there's no routing/filtering by capability. This was unnoticeable with ~4
+Calendar tools; after Phase 2 added ~21 Gmail tools (25 total), a plain "hello" with
+no tool call needed went from a couple of seconds to ~90 seconds on this machine,
+since the model has to process the much larger schema payload before it can respond
+at all. This will keep getting worse as more Tools are added in future phases.
+Nothing to fix yet, but worth revisiting before adding many more tools — options
+include grouping tools by capability and only sending the relevant subset per
+request, or a cheaper first-pass router that decides which capability's tools are
+even relevant before the main tool-calling call.
+
 ## Milestone 1 (current)
 
 Terminal → Core Agent (FastAPI) → Ollama → Calendar Tool → response, against the
