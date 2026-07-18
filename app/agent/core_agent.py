@@ -5,11 +5,14 @@ from typing import Literal
 import structlog
 
 from app.agent.prompts import build_system_prompt
+from app.config.settings import get_settings
 from app.llm.base import LLMClient
 from app.memory.confirmation_store import ConfirmationStore
 from app.memory.conversation_store import ConversationStore
 from app.tools.base import Tool
 from app.tools.registry import ToolRegistry
+from app.tools.routing.base import RoutingQuery, ToolRouter
+from app.tools.routing.keyword_router import KeywordToolRouter
 
 logger = structlog.get_logger(__name__)
 
@@ -38,18 +41,21 @@ class CoreAgent:
         tool_registry: ToolRegistry,
         conversation_store: ConversationStore,
         confirmation_store: ConfirmationStore,
+        tool_router: ToolRouter | None = None,
     ):
         self._llm = llm
         self._tools = tool_registry
         self._conversations = conversation_store
         self._confirmations = confirmation_store
+        self._router = tool_router or KeywordToolRouter()
+        self._router.warm(self._tools.all())
 
     def handle_message(self, conversation_id: str, user_message: str) -> AgentTurnResult:
         self._conversations.append_message(conversation_id, "user", user_message)
         history = self._conversations.get_history(conversation_id)
         messages = [{"role": "system", "content": build_system_prompt()}, *history]
 
-        result = self._run_tool_loop(conversation_id, messages)
+        result = self._run_tool_loop(conversation_id, messages, user_message)
         if result.type == "message":
             self._conversations.append_message(conversation_id, "assistant", result.content or "")
         return result
@@ -93,9 +99,11 @@ class CoreAgent:
         self._conversations.append_message(confirmation.conversation_id, "assistant", content)
         return AgentTurnResult(type="message", content=content)
 
-    def _run_tool_loop(self, conversation_id: str, messages: list[dict]) -> AgentTurnResult:
+    def _run_tool_loop(self, conversation_id: str, messages: list[dict], user_query: str) -> AgentTurnResult:
         for _ in range(MAX_TOOL_ITERATIONS):
-            response = self._llm.chat(messages, tools=self._tools.get_tool_schemas())
+            # Re-selected every iteration (not once per turn) so a multi-step turn
+            # isn't stuck with only the first iteration's guess at relevant tools.
+            response = self._llm.chat(messages, tools=self._select_tool_schemas(user_query))
 
             if not response.tool_calls:
                 return AgentTurnResult(type="message", content=response.content or "")
@@ -149,6 +157,20 @@ class CoreAgent:
         return AgentTurnResult(
             type="message", content="I wasn't able to finish that request — could you rephrase it?"
         )
+
+    def _select_tool_schemas(self, query: str) -> list[dict]:
+        settings = get_settings()
+        all_tools = self._tools.all()
+        if not settings.tool_router_enabled:
+            return self._tools.get_tool_schemas()
+
+        ranked = self._router.rank(RoutingQuery(text=query), all_tools)
+        selected = [
+            ranked_tool.tool for ranked_tool in ranked if ranked_tool.score >= settings.tool_router_min_score
+        ][: settings.tool_router_top_n]
+        if not selected:
+            selected = all_tools[: settings.tool_router_top_n]
+        return [tool.to_ollama_schema() for tool in selected]
 
     def _summarize_tool_call(self, tool: Tool, arguments: dict) -> str:
         return f"{tool.description}\nArguments: {json.dumps(arguments, default=str)}"

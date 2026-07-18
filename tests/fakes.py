@@ -2,6 +2,7 @@ from pydantic import BaseModel
 
 from app.llm.base import LLMClient, LLMResponse
 from app.tools.base import Tool
+from app.tools.routing.base import RankedTool, RoutingQuery, ToolRouter
 
 
 class FakeArgs(BaseModel):
@@ -47,8 +48,29 @@ class FakeRegistry:
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
+    def all(self) -> list[Tool]:
+        return list(self._tools.values())
+
     def get_tool_schemas(self) -> list[dict]:
         return [tool.to_ollama_schema() for tool in self._tools.values()]
+
+
+class FakeToolRouter(ToolRouter):
+    """Returns a caller-supplied ranking (or a flat 1.0-score ranking of every tool
+    if none is given), so CoreAgent tests can assert exactly which schemas get sent
+    without depending on KeywordToolRouter's real scoring logic."""
+
+    def __init__(self, ranking: list[RankedTool] | None = None):
+        self._ranking = ranking
+        self.warmed_with: list[Tool] | None = None
+
+    def warm(self, tools: list[Tool]) -> None:
+        self.warmed_with = tools
+
+    def rank(self, query: RoutingQuery, tools: list[Tool]) -> list[RankedTool]:
+        if self._ranking is not None:
+            return self._ranking
+        return [RankedTool(tool=tool, score=1.0) for tool in tools]
 
 
 class FakeLLMClient(LLMClient):

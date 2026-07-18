@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     slack_bot_token: str = ""
     slack_app_token: str = ""
 
+    # Tool Schema Filtering (see ARCHITECTURE.md) -- kill switch + tuning knobs for
+    # the ToolRouter that picks which tool schemas get sent to the LLM each call.
+    tool_router_enabled: bool = True
+    tool_router_top_n: int = 10
+    tool_router_min_score: float = 0.0
+
 
 @lru_cache
 def get_settings() -> Settings:
