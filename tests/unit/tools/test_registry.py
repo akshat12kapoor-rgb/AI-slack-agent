@@ -26,3 +26,21 @@ def test_get_tool_schemas_produces_ollama_function_shape() -> None:
     assert list_events_schema["type"] == "function"
     assert "parameters" in list_events_schema["function"]
     assert "start" in list_events_schema["function"]["parameters"]["properties"]
+
+
+def test_categories_reflects_discovered_tools() -> None:
+    registry = ToolRegistry().discover()
+
+    # every real tool currently defaults to "general" until step 3 (metadata
+    # retrofit) gives Calendar/Gmail their own categories -- this just confirms
+    # the aggregation itself works against whatever discover() actually found.
+    assert registry.categories() == {tool.category for tool in registry.all()}
+
+
+def test_by_category_returns_only_matching_tools() -> None:
+    registry = ToolRegistry().discover()
+
+    for category in registry.categories():
+        matched = registry.by_category(category)
+        assert matched  # every category present must have at least one tool
+        assert all(tool.category == category for tool in matched)

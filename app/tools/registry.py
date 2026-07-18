@@ -37,3 +37,9 @@ class ToolRegistry:
 
     def get_tool_schemas(self) -> list[dict]:
         return [tool.to_ollama_schema() for tool in self._tools.values()]
+
+    def categories(self) -> set[str]:
+        return {tool.category for tool in self._tools.values()}
+
+    def by_category(self, category: str) -> list[Tool]:
+        return [tool for tool in self._tools.values() if tool.category == category]
