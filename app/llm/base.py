@@ -1,3 +1,4 @@
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
@@ -6,6 +7,11 @@ from dataclasses import dataclass, field
 class ToolCall:
     name: str
     arguments: dict
+    # OpenAI-compatible APIs (Groq, Gemini) require every tool-role result message
+    # to carry a tool_call_id matching the assistant's original tool_calls entry --
+    # calls fail outright otherwise. Ollama's native format doesn't supply one, so
+    # every LLMClient generates a stable id here regardless of backend.
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
 
 @dataclass

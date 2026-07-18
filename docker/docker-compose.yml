@@ -21,6 +21,8 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     restart: unless-stopped
+    env_file:
+      - ../.env
     environment:
       DATABASE_URL: postgresql+psycopg://jarvis:jarvis@postgres:5432/jarvis
       OLLAMA_HOST: http://host.docker.internal:11434

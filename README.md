@@ -1,21 +1,34 @@
 # JARVIS — Personal AI Operating System
 
-A modular, local-first Personal AI OS running entirely on Ollama. See
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and current state.
+A modular Personal AI OS. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
+full design and current state.
 
 ## Capabilities
 
-Terminal / Slack → Core Agent → Ollama → Calendar + Gmail Tools → natural-language
+Terminal / Slack → Core Agent → LLM → Calendar + Gmail Tools → natural-language
 response, against your real Google account(s). See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the account abstraction and full tool
 list (`gmail_search`, the `gmail_find_*` insight tools, unsubscribe, etc.).
 
+## LLM provider
+
+Switchable via `LLM_PROVIDER` in `.env` — no code changes:
+
+- `ollama` (default) — fully local, free, needs [Ollama](https://ollama.com) running
+  with `qwen2.5:7b` pulled: `ollama pull qwen2.5:7b`.
+- `groq` — free tier, very fast (dedicated inference hardware). Set `GROQ_API_KEY`
+  (from [console.groq.com](https://console.groq.com)) and optionally `GROQ_MODEL`
+  (default `llama-3.3-70b-versatile`).
+- `gemini` — free tier, large context window. Set `GEMINI_API_KEY` (from
+  [aistudio.google.com](https://aistudio.google.com)) and optionally `GEMINI_MODEL`
+  (default `gemini-2.0-flash`).
+
+Groq/Gemini requests leave your machine (unlike Ollama) — same tradeoff as any cloud
+API. Restart the `app` container after changing `LLM_PROVIDER` or any key.
+
 ## Prerequisites
 
-- [Ollama](https://ollama.com) installed and running locally, with `qwen2.5:7b` pulled:
-  ```
-  ollama pull qwen2.5:7b
-  ```
+- An LLM provider configured per above.
 - Docker + Docker Compose.
 - A Google Cloud project with the **Calendar API** and **Gmail API** both enabled
   (Console → APIs & Services → Library → enable each), and an OAuth "Desktop app"

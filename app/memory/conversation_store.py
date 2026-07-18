@@ -20,22 +20,30 @@ class ConversationStore:
         self._session.add(Message(conversation_id=conversation_id, role=role, content=content))
         self._session.commit()
 
-    def append_tool_call(self, conversation_id: str, tool_name: str, arguments: dict) -> None:
+    def append_tool_call(self, conversation_id: str, tool_call_id: str, tool_name: str, arguments: dict) -> None:
         self.ensure_conversation(conversation_id)
         self._session.add(
             Message(
                 conversation_id=conversation_id,
                 role="assistant",
                 content="",
-                tool_calls=[{"function": {"name": tool_name, "arguments": arguments}}],
+                tool_calls=[
+                    {"id": tool_call_id, "type": "function", "function": {"name": tool_name, "arguments": arguments}}
+                ],
             )
         )
         self._session.commit()
 
-    def append_tool_result(self, conversation_id: str, tool_name: str, content: str) -> None:
+    def append_tool_result(self, conversation_id: str, tool_call_id: str, tool_name: str, content: str) -> None:
         self.ensure_conversation(conversation_id)
         self._session.add(
-            Message(conversation_id=conversation_id, role="tool", content=content, tool_name=tool_name)
+            Message(
+                conversation_id=conversation_id,
+                role="tool",
+                content=content,
+                tool_name=tool_name,
+                tool_call_id=tool_call_id,
+            )
         )
         self._session.commit()
 
@@ -54,5 +62,7 @@ class ConversationStore:
                 entry["tool_calls"] = m.tool_calls
             if m.role == "tool" and m.tool_name:
                 entry["name"] = m.tool_name
+            if m.role == "tool" and m.tool_call_id:
+                entry["tool_call_id"] = m.tool_call_id
             history.append(entry)
         return history

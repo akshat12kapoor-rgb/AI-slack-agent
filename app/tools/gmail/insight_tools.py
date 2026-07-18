@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from app.accounts.registry import get_account_registry
 from app.config.settings import get_settings
 from app.llm.base import LLMClient
-from app.llm.ollama_client import OllamaClient
+from app.llm.factory import build_llm_client
 from app.tools.base import Tool
 from app.tools.gmail.classification import HeuristicVerdict, classify
 from app.tools.gmail.provider_factory import get_gmail_provider
@@ -24,14 +24,7 @@ def _default_criteria(account: str) -> SearchCriteria:
     )
 
 
-def _build_llm_client() -> LLMClient:
-    settings = get_settings()
-    return OllamaClient(
-        host=settings.ollama_host, model=settings.ollama_model, timeout=settings.ollama_timeout_seconds
-    )
-
-
-_llm_client = _build_llm_client()
+_llm_client: LLMClient = build_llm_client(get_settings())
 
 
 INVOICE_KEYWORDS = ("invoice", "receipt", "payment due", "bill", "amount due")

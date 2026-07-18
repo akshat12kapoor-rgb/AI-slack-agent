@@ -20,8 +20,10 @@ class OllamaClient(LLMClient):
         response.raise_for_status()
         message = response.json()["message"]
 
-        tool_calls = [
-            ToolCall(name=call["function"]["name"], arguments=call["function"]["arguments"])
-            for call in message.get("tool_calls", []) or []
-        ]
+        tool_calls = []
+        for call in message.get("tool_calls", []) or []:
+            kwargs = {"name": call["function"]["name"], "arguments": call["function"]["arguments"]}
+            if call.get("id"):  # Ollama doesn't supply one today, but don't discard it if it ever does
+                kwargs["id"] = call["id"]
+            tool_calls.append(ToolCall(**kwargs))
         return LLMResponse(content=message.get("content") or None, tool_calls=tool_calls)

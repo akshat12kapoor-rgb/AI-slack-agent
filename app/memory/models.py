@@ -38,6 +38,11 @@ class Message(Base):
     # entities it only ever saw described in a previous turn's prose.
     tool_calls: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     tool_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Only set on role="tool" messages. OpenAI-compatible LLM backends (Groq, Gemini)
+    # require every tool result to reference the id of the assistant's original
+    # tool_calls entry -- Ollama's native format doesn't need this, but carrying it
+    # unconditionally means the same stored history works with either.
+    tool_call_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -52,6 +57,7 @@ class PendingConfirmation(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
+    tool_call_id: Mapped[str] = mapped_column(String(64))
     tool_name: Mapped[str] = mapped_column(String(100))
     tool_args: Mapped[dict] = mapped_column(JSON)
     summary: Mapped[str] = mapped_column(Text)

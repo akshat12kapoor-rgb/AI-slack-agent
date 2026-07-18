@@ -93,3 +93,45 @@ def test_resolve_confirmation_rejected_does_not_execute_tool(db_session):
     assert tool.executed_with == []
     assert result.type == "message"
     assert result.content == "Okay, cancelled."
+
+
+def test_non_approval_tool_call_persists_matching_tool_call_id(db_session):
+    # OpenAI-compatible backends (Groq, Gemini) reject a tool-role message whose
+    # tool_call_id doesn't match the assistant's original tool_calls entry -- the
+    # persisted history must carry the same id on both sides for this to work.
+    tool = FakeTool()
+    llm = FakeLLMClient(
+        [
+            LLMResponse(content=None, tool_calls=[ToolCall(id="call-1", name="fake_tool", arguments={"x": 3})]),
+            LLMResponse(content="Result is 6"),
+        ]
+    )
+    agent = make_agent(db_session, llm, {"fake_tool": tool})
+
+    agent.handle_message("conv-6", "double 3")
+
+    history = ConversationStore(db_session).get_history("conv-6")
+    assistant_call = next(m for m in history if m.get("tool_calls"))
+    tool_result = next(m for m in history if m["role"] == "tool")
+    assert assistant_call["tool_calls"][0]["id"] == "call-1"
+    assert tool_result["tool_call_id"] == "call-1"
+
+
+def test_resolve_confirmation_persists_the_original_tool_call_id(db_session):
+    tool = ApprovalTool()
+    llm = FakeLLMClient(
+        [
+            LLMResponse(content=None, tool_calls=[ToolCall(id="call-2", name="approval_tool", arguments={"x": 5})]),
+            LLMResponse(content="Done, value is 5"),
+        ]
+    )
+    agent = make_agent(db_session, llm, {"approval_tool": tool})
+    pending = agent.handle_message("conv-7", "do the risky thing")
+
+    agent.resolve_confirmation(pending.confirmation_id, approved=True)
+
+    history = ConversationStore(db_session).get_history("conv-7")
+    assistant_call = next(m for m in history if m.get("tool_calls"))
+    tool_result = next(m for m in history if m["role"] == "tool")
+    assert assistant_call["tool_calls"][0]["id"] == "call-2"
+    assert tool_result["tool_call_id"] == "call-2"

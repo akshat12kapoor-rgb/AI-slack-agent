@@ -12,10 +12,11 @@ class ConfirmationStore:
         self._session = session
 
     def create(
-        self, conversation_id: str, tool_name: str, tool_args: dict, summary: str
+        self, conversation_id: str, tool_call_id: str, tool_name: str, tool_args: dict, summary: str
     ) -> PendingConfirmation:
         confirmation = PendingConfirmation(
             conversation_id=conversation_id,
+            tool_call_id=tool_call_id,
             tool_name=tool_name,
             tool_args=tool_args,
             summary=summary,

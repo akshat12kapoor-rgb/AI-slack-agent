@@ -74,10 +74,10 @@ class CoreAgent:
             )
 
         self._conversations.append_tool_call(
-            confirmation.conversation_id, confirmation.tool_name, confirmation.tool_args
+            confirmation.conversation_id, confirmation.tool_call_id, confirmation.tool_name, confirmation.tool_args
         )
         self._conversations.append_tool_result(
-            confirmation.conversation_id, confirmation.tool_name, tool_result_content
+            confirmation.conversation_id, confirmation.tool_call_id, confirmation.tool_name, tool_result_content
         )
 
         messages = [
@@ -102,14 +102,19 @@ class CoreAgent:
             if tool is None:
                 logger.warning("unknown_tool_requested", tool_name=call.name)
                 messages.append(
-                    {"role": "tool", "name": call.name, "content": json.dumps({"error": "unknown tool"})}
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "name": call.name,
+                        "content": json.dumps({"error": "unknown tool"}),
+                    }
                 )
                 continue
 
             if tool.requires_approval:
                 summary = self._summarize_tool_call(tool, call.arguments)
                 confirmation = self._confirmations.create(
-                    conversation_id, call.name, call.arguments, summary
+                    conversation_id, call.id, call.name, call.arguments, summary
                 )
                 return AgentTurnResult(
                     type="confirmation_required",
@@ -120,12 +125,20 @@ class CoreAgent:
                 )
 
             tool_result_content = self._execute_tool(tool, call.arguments)
-            self._conversations.append_tool_call(conversation_id, call.name, call.arguments)
-            self._conversations.append_tool_result(conversation_id, call.name, tool_result_content)
+            self._conversations.append_tool_call(conversation_id, call.id, call.name, call.arguments)
+            self._conversations.append_tool_result(conversation_id, call.id, call.name, tool_result_content)
             messages.append(
-                {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": call.name, "arguments": call.arguments}}]}
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}
+                    ],
+                }
             )
-            messages.append({"role": "tool", "name": call.name, "content": tool_result_content})
+            messages.append(
+                {"role": "tool", "tool_call_id": call.id, "name": call.name, "content": tool_result_content}
+            )
 
         logger.warning("tool_loop_exhausted", conversation_id=conversation_id)
         return AgentTurnResult(
