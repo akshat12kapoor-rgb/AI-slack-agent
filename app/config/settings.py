@@ -16,10 +16,16 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5:7b"
 
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    # llama-3.3-70b-versatile occasionally emits a non-standard tool-call syntax
+    # Groq's parser rejects outright (400 tool_use_failed) -- gpt-oss-120b has been
+    # reliable with structured tool_calls in testing.
+    groq_model: str = "openai/gpt-oss-120b"
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.0-flash"
+    # gemini-2.0-flash/gemini-2.5-flash have aged out of the free tier (0 quota /
+    # retired) since this default was first picked -- gemini-3-flash-preview is
+    # what's currently free-tier eligible as of this writing.
+    gemini_model: str = "gemini-3-flash-preview"
 
     database_url: str = "postgresql+psycopg://jarvis:jarvis@localhost:5432/jarvis"
     log_level: str = "INFO"

@@ -61,6 +61,10 @@ class PendingConfirmation(Base):
     tool_name: Mapped[str] = mapped_column(String(100))
     tool_args: Mapped[dict] = mapped_column(JSON)
     summary: Mapped[str] = mapped_column(Text)
+    # Same opaque per-call passthrough as Message.tool_calls[].extra_content, needed
+    # so a Gemini "thinking" model's tool call still has its required
+    # thought_signature when the tool result is finally persisted after approval.
+    provider_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default=ConfirmationStatus.PENDING.value)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

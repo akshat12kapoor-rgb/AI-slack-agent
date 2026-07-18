@@ -20,17 +20,23 @@ class ConversationStore:
         self._session.add(Message(conversation_id=conversation_id, role=role, content=content))
         self._session.commit()
 
-    def append_tool_call(self, conversation_id: str, tool_call_id: str, tool_name: str, arguments: dict) -> None:
+    def append_tool_call(
+        self,
+        conversation_id: str,
+        tool_call_id: str,
+        tool_name: str,
+        arguments: dict,
+        provider_metadata: dict | None = None,
+    ) -> None:
         self.ensure_conversation(conversation_id)
+        entry = {"id": tool_call_id, "type": "function", "function": {"name": tool_name, "arguments": arguments}}
+        if provider_metadata:
+            # Some backends (Gemini's "thinking" models) require this opaque blob
+            # to come back verbatim alongside the tool call on a later turn --
+            # stored as-is in the same JSON column, round-tripped by get_history().
+            entry["extra_content"] = provider_metadata
         self._session.add(
-            Message(
-                conversation_id=conversation_id,
-                role="assistant",
-                content="",
-                tool_calls=[
-                    {"id": tool_call_id, "type": "function", "function": {"name": tool_name, "arguments": arguments}}
-                ],
-            )
+            Message(conversation_id=conversation_id, role="assistant", content="", tool_calls=[entry])
         )
         self._session.commit()
 

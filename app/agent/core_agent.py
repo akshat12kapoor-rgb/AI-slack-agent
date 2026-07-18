@@ -74,7 +74,11 @@ class CoreAgent:
             )
 
         self._conversations.append_tool_call(
-            confirmation.conversation_id, confirmation.tool_call_id, confirmation.tool_name, confirmation.tool_args
+            confirmation.conversation_id,
+            confirmation.tool_call_id,
+            confirmation.tool_name,
+            confirmation.tool_args,
+            confirmation.provider_metadata,
         )
         self._conversations.append_tool_result(
             confirmation.conversation_id, confirmation.tool_call_id, confirmation.tool_name, tool_result_content
@@ -114,7 +118,7 @@ class CoreAgent:
             if tool.requires_approval:
                 summary = self._summarize_tool_call(tool, call.arguments)
                 confirmation = self._confirmations.create(
-                    conversation_id, call.id, call.name, call.arguments, summary
+                    conversation_id, call.id, call.name, call.arguments, summary, call.provider_metadata
                 )
                 return AgentTurnResult(
                     type="confirmation_required",
@@ -125,17 +129,18 @@ class CoreAgent:
                 )
 
             tool_result_content = self._execute_tool(tool, call.arguments)
-            self._conversations.append_tool_call(conversation_id, call.id, call.name, call.arguments)
-            self._conversations.append_tool_result(conversation_id, call.id, call.name, tool_result_content)
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                        {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": call.arguments}}
-                    ],
-                }
+            self._conversations.append_tool_call(
+                conversation_id, call.id, call.name, call.arguments, call.provider_metadata
             )
+            self._conversations.append_tool_result(conversation_id, call.id, call.name, tool_result_content)
+            assistant_tool_call: dict = {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
+            if call.provider_metadata:
+                assistant_tool_call["extra_content"] = call.provider_metadata
+            messages.append({"role": "assistant", "content": "", "tool_calls": [assistant_tool_call]})
             messages.append(
                 {"role": "tool", "tool_call_id": call.id, "name": call.name, "content": tool_result_content}
             )

@@ -135,3 +135,60 @@ def test_resolve_confirmation_persists_the_original_tool_call_id(db_session):
     tool_result = next(m for m in history if m["role"] == "tool")
     assert assistant_call["tool_calls"][0]["id"] == "call-2"
     assert tool_result["tool_call_id"] == "call-2"
+
+
+def test_non_approval_tool_call_persists_provider_metadata(db_session):
+    # Gemini's "thinking" models require their thought_signature blob echoed back
+    # verbatim on a later turn -- must survive the round trip through storage.
+    tool = FakeTool()
+    llm = FakeLLMClient(
+        [
+            LLMResponse(
+                content=None,
+                tool_calls=[
+                    ToolCall(
+                        id="call-3",
+                        name="fake_tool",
+                        arguments={"x": 3},
+                        provider_metadata={"google": {"thought_signature": "abc"}},
+                    )
+                ],
+            ),
+            LLMResponse(content="Result is 6"),
+        ]
+    )
+    agent = make_agent(db_session, llm, {"fake_tool": tool})
+
+    agent.handle_message("conv-8", "double 3")
+
+    history = ConversationStore(db_session).get_history("conv-8")
+    assistant_call = next(m for m in history if m.get("tool_calls"))
+    assert assistant_call["tool_calls"][0]["extra_content"] == {"google": {"thought_signature": "abc"}}
+
+
+def test_resolve_confirmation_persists_provider_metadata(db_session):
+    tool = ApprovalTool()
+    llm = FakeLLMClient(
+        [
+            LLMResponse(
+                content=None,
+                tool_calls=[
+                    ToolCall(
+                        id="call-4",
+                        name="approval_tool",
+                        arguments={"x": 5},
+                        provider_metadata={"google": {"thought_signature": "xyz"}},
+                    )
+                ],
+            ),
+            LLMResponse(content="Done, value is 5"),
+        ]
+    )
+    agent = make_agent(db_session, llm, {"approval_tool": tool})
+    pending = agent.handle_message("conv-9", "do the risky thing")
+
+    agent.resolve_confirmation(pending.confirmation_id, approved=True)
+
+    history = ConversationStore(db_session).get_history("conv-9")
+    assistant_call = next(m for m in history if m.get("tool_calls"))
+    assert assistant_call["tool_calls"][0]["extra_content"] == {"google": {"thought_signature": "xyz"}}

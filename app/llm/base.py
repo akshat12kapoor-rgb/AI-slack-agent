@@ -12,6 +12,12 @@ class ToolCall:
     # calls fail outright otherwise. Ollama's native format doesn't supply one, so
     # every LLMClient generates a stable id here regardless of backend.
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    # Opaque, provider-specific data that must be echoed back verbatim alongside
+    # this exact tool call on a later turn, or that provider rejects the request.
+    # Gemini's "thinking" models (e.g. gemini-3-flash-preview) require their
+    # `extra_content.google.thought_signature` blob to come back with the function
+    # call reference; Ollama/Groq have no such requirement, so this is None there.
+    provider_metadata: dict | None = None
 
 
 @dataclass

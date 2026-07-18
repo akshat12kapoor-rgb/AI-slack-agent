@@ -18,10 +18,13 @@ Switchable via `LLM_PROVIDER` in `.env` — no code changes:
   with `qwen2.5:7b` pulled: `ollama pull qwen2.5:7b`.
 - `groq` — free tier, very fast (dedicated inference hardware). Set `GROQ_API_KEY`
   (from [console.groq.com](https://console.groq.com)) and optionally `GROQ_MODEL`
-  (default `llama-3.3-70b-versatile`).
+  (default `openai/gpt-oss-120b` — `llama-3.3-70b-versatile` was tried first but
+  occasionally emits a tool-call syntax Groq's parser rejects outright).
 - `gemini` — free tier, large context window. Set `GEMINI_API_KEY` (from
   [aistudio.google.com](https://aistudio.google.com)) and optionally `GEMINI_MODEL`
-  (default `gemini-2.0-flash`).
+  (default `gemini-3-flash-preview` — older `gemini-2.0-flash`/`gemini-2.5-flash`
+  have since aged out of the free tier; check
+  [aistudio.google.com](https://aistudio.google.com) for what's currently free).
 
 Groq/Gemini requests leave your machine (unlike Ollama) — same tradeoff as any cloud
 API. Restart the `app` container after changing `LLM_PROVIDER` or any key.

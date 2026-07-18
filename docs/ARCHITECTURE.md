@@ -109,6 +109,23 @@ backend doesn't supply one), threaded through `CoreAgent`, `ConversationStore`
 against any of the three backends interchangeably — including mid-conversation, if
 you switch providers between turns.
 
+**A second gap, Gemini-specific:** the OpenAI-compat request/response shape also
+required a raw-dict-to-JSON-string fix for `arguments` in `OpenAICompatibleClient`
+(Ollama's native format round-trips a dict; OpenAI-compatible APIs require that field
+be a JSON-encoded string on the way back in, or the request is rejected on any turn
+following a tool call). And Gemini's "thinking" models (`gemini-3-flash-preview`)
+attach an opaque `extra_content.google.thought_signature` blob to each tool call that
+*must* be echoed back verbatim on a later turn, or the request fails outright with
+`INVALID_ARGUMENT`. `ToolCall.provider_metadata` (`app/llm/base.py`) carries this
+opaque per-call blob through the same storage path as `tool_call_id` — `None` for
+Ollama/Groq, populated only when a backend actually sends one.
+
+**Free-tier model names age out.** `gemini-2.0-flash`/`gemini-2.5-flash` returned a
+`0`-quota / retired error on the free tier by the time this was tested live —
+`gemini-3-flash-preview` is what's currently free-tier eligible. Check
+[aistudio.google.com](https://aistudio.google.com) for what's current before assuming
+a model name from documentation (including this one) still works.
+
 ## Memory
 
 `app/memory/` is DB-backed (Postgres in Docker Compose, SQLite in tests) and
