@@ -15,11 +15,20 @@ from app.tools.calendar.schemas import (
 )
 
 
-class ListEventsTool(Tool):
+class CalendarTool(Tool):
+    """Shared routing metadata for every Calendar tool, same pattern as GmailTool --
+    declared once here, inherited for free by each concrete tool below."""
+
+    category = "calendar"
+    keywords = frozenset({"calendar", "event", "meeting", "schedule"})
+
+
+class ListEventsTool(CalendarTool):
     name = "list_events"
     description = "List calendar events that fall within a given time range."
     input_schema = ListEventsArgs
     requires_approval = False
+    verbs = frozenset({"list", "check", "show"})
 
     def __init__(self, provider: CalendarProvider):
         self._provider = provider
@@ -29,11 +38,12 @@ class ListEventsTool(Tool):
         return EventList(events=events)
 
 
-class CreateEventTool(Tool):
+class CreateEventTool(CalendarTool):
     name = "create_event"
     description = "Create a new calendar event. Requires user confirmation before it takes effect."
     input_schema = CreateEventArgs
     requires_approval = True
+    verbs = frozenset({"create", "schedule", "add", "book"})
 
     def __init__(self, provider: CalendarProvider):
         self._provider = provider
@@ -42,7 +52,7 @@ class CreateEventTool(Tool):
         return EventResult(event=self._provider.create_event(args))
 
 
-class UpdateEventTool(Tool):
+class UpdateEventTool(CalendarTool):
     name = "update_event"
     description = (
         "Update an existing calendar event (e.g. move its time). "
@@ -50,6 +60,7 @@ class UpdateEventTool(Tool):
     )
     input_schema = UpdateEventArgs
     requires_approval = True
+    verbs = frozenset({"update", "move", "reschedule", "change"})
 
     def __init__(self, provider: CalendarProvider):
         self._provider = provider
@@ -61,11 +72,12 @@ class UpdateEventTool(Tool):
         return EventResult(event=event)
 
 
-class DeleteEventTool(Tool):
+class DeleteEventTool(CalendarTool):
     name = "delete_event"
     description = "Delete a calendar event. Requires user confirmation before it takes effect."
     input_schema = DeleteEventArgs
     requires_approval = True
+    verbs = frozenset({"delete", "cancel", "remove"})
 
     def __init__(self, provider: CalendarProvider):
         self._provider = provider

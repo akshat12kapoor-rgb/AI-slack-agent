@@ -6,7 +6,7 @@ from app.accounts.registry import get_account_registry
 from app.config.settings import get_settings
 from app.llm.base import LLMClient
 from app.llm.factory import build_llm_client
-from app.tools.base import Tool
+from app.tools.gmail.base import GmailTool
 from app.tools.gmail.classification import HeuristicVerdict, classify
 from app.tools.gmail.provider_factory import get_gmail_provider
 from app.tools.gmail.schemas import EmailList, EmailSummary, FindArgs, SearchCriteria
@@ -37,11 +37,13 @@ def _invoice_heuristic(email: EmailSummary) -> HeuristicVerdict:
     return HeuristicVerdict.NO_MATCH
 
 
-class FindInvoicesTool(Tool):
+class FindInvoicesTool(GmailTool):
     name = "gmail_find_invoices"
     description = "Find emails that look like invoices, receipts, or bills for the given account."
     input_schema = FindArgs
     requires_approval = False
+    verbs = frozenset({"find"})
+    entities = frozenset({"invoice", "receipt", "bill", "payment"})
 
     def execute(self, args: FindArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
@@ -69,11 +71,13 @@ def _travel_heuristic(email: EmailSummary) -> HeuristicVerdict:
     return HeuristicVerdict.NO_MATCH
 
 
-class FindTravelTool(Tool):
+class FindTravelTool(GmailTool):
     name = "gmail_find_travel"
     description = "Find travel-related emails (flights, itineraries, bookings) for the given account."
     input_schema = FindArgs
     requires_approval = False
+    verbs = frozenset({"find"})
+    entities = frozenset({"travel", "flight", "itinerary", "trip", "booking"})
 
     def execute(self, args: FindArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
@@ -87,11 +91,13 @@ class FindTravelTool(Tool):
         return EmailList(emails=matches)
 
 
-class FindNewslettersTool(Tool):
+class FindNewslettersTool(GmailTool):
     name = "gmail_find_newsletters"
     description = "Find newsletter/bulk-mail emails for the given account, detected via List-Unsubscribe headers."
     input_schema = FindArgs
     requires_approval = False
+    verbs = frozenset({"find"})
+    entities = frozenset({"newsletter", "subscription"})
 
     def execute(self, args: FindArgs) -> BaseModel:
         # is_newsletter() is fully decisive from headers alone -- no heuristic
@@ -120,11 +126,13 @@ def _requires_reply_heuristic(email: EmailSummary) -> HeuristicVerdict:
     return HeuristicVerdict.NO_MATCH
 
 
-class FindRequiresReplyTool(Tool):
+class FindRequiresReplyTool(GmailTool):
     name = "gmail_find_requires_reply"
     description = "Find emails that seem to be waiting on a reply from the user, for the given account."
     input_schema = FindArgs
     requires_approval = False
+    verbs = frozenset({"find", "reply"})
+    entities = frozenset({"reply", "response", "question"})
 
     def execute(self, args: FindArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
@@ -151,7 +159,7 @@ def _deadline_heuristic(email: EmailSummary) -> HeuristicVerdict:
     return HeuristicVerdict.NO_MATCH
 
 
-class FindDeadlinesTool(Tool):
+class FindDeadlinesTool(GmailTool):
     name = "gmail_find_deadlines"
     description = (
         "Find emails with a deadline or something due, for the given account — including "
@@ -162,6 +170,8 @@ class FindDeadlinesTool(Tool):
     )
     input_schema = FindArgs
     requires_approval = False
+    verbs = frozenset({"find"})
+    entities = frozenset({"deadline", "due"})
 
     def execute(self, args: FindArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
@@ -178,11 +188,13 @@ class FindDeadlinesTool(Tool):
 WAITING_RESPONSE_CUTOFF_DAYS = 3
 
 
-class FindWaitingResponsesTool(Tool):
+class FindWaitingResponsesTool(GmailTool):
     name = "gmail_find_waiting_responses"
     description = "Find emails the user sent that haven't been replied to yet, for the given account."
     input_schema = FindArgs
     requires_approval = False
+    verbs = frozenset({"find"})
+    entities = frozenset({"waiting", "response", "reply", "sent"})
 
     def execute(self, args: FindArgs) -> BaseModel:
         account = get_account_registry().get(args.account)

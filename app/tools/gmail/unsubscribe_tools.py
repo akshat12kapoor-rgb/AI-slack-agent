@@ -1,7 +1,7 @@
 import httpx
 from pydantic import BaseModel
 
-from app.tools.base import Tool
+from app.tools.gmail.base import GmailTool
 from app.tools.gmail.newsletter import extract_unsubscribe_target
 from app.tools.gmail.provider_factory import get_gmail_provider
 from app.tools.gmail.providers.base import GmailProvider
@@ -32,7 +32,7 @@ def _unsubscribe_one(provider: GmailProvider, message_id: str) -> bool:
         return False
 
 
-class UnsubscribeTool(Tool):
+class UnsubscribeTool(GmailTool):
     name = "gmail_unsubscribe"
     description = (
         "Unsubscribe from a single newsletter/mailing list using the email's "
@@ -40,6 +40,8 @@ class UnsubscribeTool(Tool):
     )
     input_schema = UnsubscribeArgs
     requires_approval = True
+    verbs = frozenset({"unsubscribe"})
+    entities = frozenset({"newsletter", "subscription"})
 
     def execute(self, args: UnsubscribeArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
@@ -47,7 +49,7 @@ class UnsubscribeTool(Tool):
         return MutationResult(success=success, message_id=args.message_id)
 
 
-class BulkUnsubscribeTool(Tool):
+class BulkUnsubscribeTool(GmailTool):
     name = "gmail_bulk_unsubscribe"
     description = (
         "Unsubscribe from multiple newsletters/mailing lists at once. Requires user "
@@ -55,6 +57,8 @@ class BulkUnsubscribeTool(Tool):
     )
     input_schema = BulkUnsubscribeArgs
     requires_approval = True
+    verbs = frozenset({"unsubscribe"})
+    entities = frozenset({"newsletter", "subscription", "bulk"})
 
     def execute(self, args: BulkUnsubscribeArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)

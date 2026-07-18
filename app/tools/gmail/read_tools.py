@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 
-from app.tools.base import Tool
+from app.tools.gmail.base import GmailTool
 from app.tools.gmail.provider_factory import get_gmail_provider
 from app.tools.gmail.schemas import (
     EmailList,
@@ -11,11 +11,13 @@ from app.tools.gmail.schemas import (
 )
 
 
-class ListUnreadTool(Tool):
+class ListUnreadTool(GmailTool):
     name = "gmail_list_unread"
     description = "List unread emails for the given account."
     input_schema = ListUnreadArgs
     requires_approval = False
+    keywords = GmailTool.keywords | {"unread"}
+    verbs = frozenset({"check", "list"})
 
     def execute(self, args: ListUnreadArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
@@ -23,11 +25,12 @@ class ListUnreadTool(Tool):
         return EmailList(emails=provider.search(criteria))
 
 
-class ReadEmailTool(Tool):
+class ReadEmailTool(GmailTool):
     name = "gmail_read_email"
     description = "Read the full content of a single email by its id (from a prior list/search result)."
     input_schema = ReadEmailArgs
     requires_approval = False
+    verbs = frozenset({"read", "open"})
 
     def execute(self, args: ReadEmailArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
@@ -37,7 +40,7 @@ class ReadEmailTool(Tool):
         return EmailResult(email=email)
 
 
-class SearchTool(Tool):
+class SearchTool(GmailTool):
     name = "gmail_search"
     description = (
         "Search emails using structured criteria: sender, recipient, label, unread, "
@@ -45,6 +48,7 @@ class SearchTool(Tool):
     )
     input_schema = SearchCriteria
     requires_approval = False
+    verbs = frozenset({"search", "find"})
 
     def execute(self, args: SearchCriteria) -> BaseModel:
         provider = get_gmail_provider(args.account)

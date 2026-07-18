@@ -2,16 +2,18 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel
 
-from app.tools.base import Tool
+from app.tools.gmail.base import GmailTool
 from app.tools.gmail.provider_factory import get_gmail_provider
 from app.tools.gmail.schemas import EmailList, SearchCriteria, SummarizeRangeArgs, SummarizeTodayArgs
 
 
-class SummarizeTodayTool(Tool):
+class SummarizeTodayTool(GmailTool):
     name = "gmail_summarize_today"
     description = "Get a compact list of today's emails (sender, subject, snippet) for the given account."
     input_schema = SummarizeTodayArgs
     requires_approval = False
+    keywords = GmailTool.keywords | {"today"}
+    verbs = frozenset({"summarize"})
 
     def execute(self, args: SummarizeTodayArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
@@ -21,11 +23,13 @@ class SummarizeTodayTool(Tool):
         return EmailList(emails=provider.search(criteria))
 
 
-class SummarizeRangeTool(Tool):
+class SummarizeRangeTool(GmailTool):
     name = "gmail_summarize_range"
     description = "Get a compact list of emails (sender, subject, snippet) between two dates for the given account."
     input_schema = SummarizeRangeArgs
     requires_approval = False
+    keywords = GmailTool.keywords | {"range", "week", "recent"}
+    verbs = frozenset({"summarize"})
 
     def execute(self, args: SummarizeRangeArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)

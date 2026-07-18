@@ -1,11 +1,11 @@
 from pydantic import BaseModel
 
-from app.tools.base import Tool
+from app.tools.gmail.base import GmailTool
 from app.tools.gmail.provider_factory import get_gmail_provider
 from app.tools.gmail.schemas import DraftReplyArgs, ForwardArgs, MutationResult
 
 
-class DraftReplyTool(Tool):
+class DraftReplyTool(GmailTool):
     name = "gmail_draft_reply"
     description = (
         "Create a draft reply to an email (does not send it). Requires user confirmation "
@@ -13,6 +13,7 @@ class DraftReplyTool(Tool):
     )
     input_schema = DraftReplyArgs
     requires_approval = True
+    verbs = frozenset({"draft", "reply", "respond"})
 
     def execute(self, args: DraftReplyArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
@@ -26,11 +27,12 @@ class DraftReplyTool(Tool):
         )
 
 
-class ForwardTool(Tool):
+class ForwardTool(GmailTool):
     name = "gmail_forward"
     description = "Forward an email to someone else, optionally with a note. Requires user confirmation before it takes effect."
     input_schema = ForwardArgs
     requires_approval = True
+    verbs = frozenset({"forward"})
 
     def execute(self, args: ForwardArgs) -> BaseModel:
         provider = get_gmail_provider(args.account)
