@@ -175,19 +175,52 @@ resolves itself once the real id is already in conversation history (e.g. after
 listing emails/events earlier in the same conversation) — see the persisted
 tool-call/tool-result rows described above.
 
-## Tool-count vs. latency
+## Tool schema filtering (tool-count vs. latency)
 
-Every `/chat` call sends the *entire* tool schema list to Ollama
+Every `/chat` call used to send the *entire* tool schema list to the LLM
 (`ToolRegistry.get_tool_schemas()`), regardless of which tools the request actually
-needs — there's no routing/filtering by capability. This was unnoticeable with ~4
-Calendar tools; after Phase 2 added ~21 Gmail tools (25 total), a plain "hello" with
-no tool call needed went from a couple of seconds to ~90 seconds on this machine,
-since the model has to process the much larger schema payload before it can respond
-at all. This will keep getting worse as more Tools are added in future phases.
-Nothing to fix yet, but worth revisiting before adding many more tools — options
-include grouping tools by capability and only sending the relevant subset per
-request, or a cheaper first-pass router that decides which capability's tools are
-even relevant before the main tool-calling call.
+needed. This was unnoticeable with ~4 Calendar tools; after Phase 2 added ~21 Gmail
+tools (25 total), a plain "hello" with no tool call needed went from a couple of
+seconds to ~90 seconds on this machine, since the model has to process the much
+larger schema payload before it can respond at all.
+
+This is now fixed by a `ToolRouter` that ranks tools by relevance to the current
+message and sends only the top few, instead of every registered tool:
+
+- `Tool` (`app/tools/base.py`) carries plain class-attribute routing metadata:
+  `category`, `keywords`/`verbs`/`entities` (all `frozenset[str]`), and `priority`
+  (a manual tie-breaking multiplier). These are ordinary Python class attributes, so
+  a capability declares its shared metadata once on an intermediate base class
+  (`GmailTool`, `CalendarTool`) and every concrete tool inherits it for free, adding
+  only its own small delta (usually just `verbs`). `Tool.__init_subclass__` warns at
+  import time if a new tool class is defined with zero routing signal at all.
+  **Convention: keywords are lowercase singular nouns, verbs are bare infinitives**
+  (`"delete"` not `"deleted"`/`"deleting"`) — keeps vocabulary consistent as more
+  tools are added by more contributors over time.
+- `ToolRouter` (`app/tools/routing/base.py`) is an ABC — `rank(RoutingQuery, tools) ->
+  list[RankedTool]`, plus a `warm(tools)` no-op hook reserved for a future router
+  that needs one-time precomputation (e.g. embeddings). Routers only rank; the
+  caller decides the cutoff.
+- `KeywordToolRouter` (`app/tools/routing/keyword_router.py`) is the only
+  implementation today: tokenizes the query and scores each tool by weighted
+  verb/keyword/entity overlap (verbs weighted highest as the strongest intent
+  signal), scaled by `priority`. Pure string ops — deterministic, no I/O, no extra
+  LLM call. A `SemanticToolRouter`/`EmbeddingToolRouter` can slot in later behind the
+  same interface without touching `CoreAgent`.
+- `CoreAgent` takes a `tool_router` in its constructor (defaults to
+  `KeywordToolRouter()`) and calls `_select_tool_schemas(user_query)` **inside** the
+  tool loop — re-selected on every iteration, not frozen once per turn, so a
+  multi-step request that legitimately needs two unrelated capabilities in sequence
+  isn't stuck with only the first iteration's guess. `Settings.tool_router_enabled`
+  is a kill switch back to "send everything"; `tool_router_top_n` /
+  `tool_router_min_score` tune the cutoff. If nothing clears the score floor, it
+  falls back to the first `top_n` tools rather than sending zero.
+
+Live-verified against Ollama for a Gmail-flavored query: filtered schema payload was
+39% of the full 24-tool payload (14.8KB vs 5.8KB), and end-to-end latency dropped
+from 60.3s to 16.8s. Filtering mostly wins by excluding whole unrelated capabilities
+(e.g. dropping all of Calendar once "email" is mentioned), not by precisely picking
+one tool out of twenty — that's expected and fine.
 
 ## Milestone 1 (current)
 
@@ -330,10 +363,10 @@ Two real bugs caught only by testing against a real inbox, not synthetic data:
   text — a plain tag-strip only removes the tags, not what's between them. Now strips
   those blocks entirely first, and HTML-unescapes the result (`&nbsp;` etc.).
 - With 25 tools now registered (21 Gmail + 4 Calendar), the full tool schema sent on
-  every `/chat` call got large enough that some real requests exceeded the Ollama
+  every `/chat` call got large enough that some real requests exceeded the LLM
   client's original 120s timeout — bumped to a configurable
-  `Settings.ollama_timeout_seconds` (default 300s). See "Tool-count vs. latency" above;
-  this will need revisiting again as more tools are added.
+  `Settings.llm_timeout_seconds` (default 300s). See "Tool schema filtering" above
+  for the actual fix to the underlying payload-size problem.
 
 ## Repository layout
 
