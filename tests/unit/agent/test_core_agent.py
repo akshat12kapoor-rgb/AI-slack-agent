@@ -286,3 +286,28 @@ def test_tool_schemas_are_reselected_on_each_tool_loop_iteration(db_session):
     second_call_tools = llm.calls[1][1]
     assert [t["function"]["name"] for t in first_call_tools] == ["tool_a"]
     assert [t["function"]["name"] for t in second_call_tools] == ["tool_b"]
+
+
+def test_unknown_tool_request_still_produces_a_valid_message_sequence(db_session):
+    # OpenAI-compatible backends (Groq, Gemini) reject any tool-role message that
+    # isn't immediately preceded by an assistant message whose tool_calls array
+    # contains a matching id -- a hallucinated/unknown tool name must not break that
+    # invariant, or the *next* LLM call in the loop 400s and the whole request 500s.
+    llm = FakeLLMClient(
+        [
+            LLMResponse(content=None, tool_calls=[ToolCall(id="call-x", name="made_up_tool", arguments={})]),
+            LLMResponse(content="done"),
+        ]
+    )
+    agent = make_agent(db_session, llm, {})
+
+    result = agent.handle_message("conv-14", "do the thing")
+
+    assert result.type == "message"
+    assert result.content == "done"
+    second_call_messages = llm.calls[1][0]
+    assistant_call = next(m for m in second_call_messages if m.get("tool_calls"))
+    tool_result = next(m for m in second_call_messages if m["role"] == "tool")
+    assert assistant_call["tool_calls"][0]["id"] == "call-x"
+    assert tool_result["tool_call_id"] == "call-x"
+    assert second_call_messages.index(assistant_call) < second_call_messages.index(tool_result)

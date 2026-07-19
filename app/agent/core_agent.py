@@ -113,6 +113,18 @@ class CoreAgent:
 
             if tool is None:
                 logger.warning("unknown_tool_requested", tool_name=call.name)
+                # OpenAI-compatible backends (Groq, Gemini) reject a tool-role message
+                # that isn't preceded by a matching assistant tool_calls entry with the
+                # same id -- so this must mirror the real-tool branch's message shape
+                # below, not just append the tool result on its own.
+                unknown_tool_call: dict = {
+                    "id": call.id,
+                    "type": "function",
+                    "function": {"name": call.name, "arguments": call.arguments},
+                }
+                if call.provider_metadata:
+                    unknown_tool_call["extra_content"] = call.provider_metadata
+                messages.append({"role": "assistant", "content": "", "tool_calls": [unknown_tool_call]})
                 messages.append(
                     {
                         "role": "tool",
