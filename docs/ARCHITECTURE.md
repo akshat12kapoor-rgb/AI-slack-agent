@@ -304,6 +304,69 @@ infrastructure, verified with an ad hoc workflow built from real Calendar tools
 against a `MockCalendarProvider` (approval pause → resolve → completion, persisted
 correctly in Postgres), not a committed example.
 
+## Workflow discovery + invocation from CoreAgent
+
+The Workflow Engine above had no way to get invoked except by already knowing a
+workflow's exact name via `/workflows/{name}/run`. This layer lets `CoreAgent`
+*notice* on its own that a conversational message matches a predefined workflow,
+using the same deterministic, LLM-free pre-check pattern `ToolRouter` already
+uses for tool schemas — not autonomous planning: the set of workflows stays fixed
+and developer-authored, and the decision is a keyword match, never an LLM
+judgment call.
+
+- **Workflow metadata** (`WorkflowDefinition.category`/`keywords`/`priority`,
+  `app/workflows/base.py`) is deliberately narrower than `ToolMetadata`
+  (`app/tools/base.py`) — no verb/entity tiers. Workflows are coarse-grained
+  ("run my morning briefing"), so one `keywords` set carries the whole signal.
+  `WorkflowDefinition.__post_init__` warns (same intent as
+  `Tool.__init_subclass__`, adapted to a dataclass-instance world since
+  workflows are instances of one class, not a subclass hierarchy) when a
+  workflow has no routing signal at all.
+- **`WorkflowSelector`** (`app/workflows/routing/base.py`) is structurally
+  identical to `ToolRouter`: `select(RoutingQuery, workflows) -> list[RankedWorkflow]`
+  plus a `warm()` hook, reusing `ToolRouter`'s own `RoutingQuery` dataclass
+  rather than duplicating it. `KeywordWorkflowSelector` scores by keyword
+  overlap only (no verb/entity weighting, matching the narrower metadata).
+  **This is the intended swap point for a future autonomous Planner** — anything
+  implementing `WorkflowSelector` drops into `CoreAgent`'s constructor without
+  `WorkflowEngine`, or this interface, ever needing to change: the engine never
+  sees or depends on the selector, only on an already-chosen `WorkflowDefinition`.
+- **`CoreAgent` wiring** (`app/agent/core_agent.py`) is three new constructor
+  params — `workflow_engine`/`workflow_registry`/`workflow_selector` — all
+  defaulting to `None`. If any is `None`, workflow invocation is fully disabled
+  and `CoreAgent` behaves exactly as before, which is what makes this backward
+  compatible for every existing construction site without touching them.
+  `handle_message` runs the selector *before* building the tool-loop's message
+  history at all; a match above `Settings.workflow_selector_min_score` hands the
+  whole turn to `WorkflowEngine.start()` and translates its `WorkflowRunResult`
+  into the existing `AgentTurnResult` shape (`completed → message`,
+  `paused_for_approval → confirmation_required`, `failed → message` explaining
+  why) — no new `AgentTurnResult` fields needed. `resolve_confirmation` gets one
+  dispatch at the top: a confirmation with `PendingConfirmation.workflow_run_id`
+  set delegates entirely to `WorkflowEngine.resolve_confirmation()`; a plain
+  tool confirmation (`workflow_run_id` is `NULL`) falls through to the existing,
+  untouched code path.
+- A conversationally-triggered workflow always receives `{"message": user_message}`
+  as its `initial_input` — a fixed, documented convention, not an
+  argument-extraction DSL. A workflow's first step reads
+  `ctx.initial_input["message"]` if it needs the raw text; one needing nothing
+  just ignores it.
+- `Settings.workflow_selector_min_score` defaults to **0.2**, not higher, based
+  on live measurement: `KeywordWorkflowSelector` normalizes by the query's
+  *total* word count (same approach as `KeywordToolRouter`), so a realistic
+  phrase like "please schedule a checkin on my calendar" (2 keyword hits out of
+  7 words) only scores ~0.29 — an initially-chosen 0.35 floor would have
+  silently never triggered on real sentences. Still meaningfully more
+  conservative than `tool_router_min_score`'s 0.0: picking the wrong tool
+  subset just costs prompt size, picking the wrong workflow hands over the
+  whole turn to a multi-step procedure the user didn't ask for.
+
+Live-verified end-to-end: a `CoreAgent` wired with a real `KeywordWorkflowSelector`
+and an ad hoc calendar workflow correctly routed a matching message straight to
+`WorkflowEngine` (zero LLM calls), paused for approval, resumed on confirmation,
+persisted the outcome into `ConversationStore`, and a *non-matching* message still
+went through the ordinary LLM tool-calling loop unchanged.
+
 ## Milestone 1 (current)
 
 Terminal → Core Agent (FastAPI) → Ollama → Calendar Tool → response, against the
