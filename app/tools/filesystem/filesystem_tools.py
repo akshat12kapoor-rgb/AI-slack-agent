@@ -1,6 +1,5 @@
 from pydantic import BaseModel
 
-from app.config.settings import get_settings
 from app.tools.filesystem.base import FilesystemTool
 from app.tools.filesystem.providers.base import FilesystemProvider
 from app.tools.filesystem.providers.local_provider import LocalFilesystemProvider
@@ -17,10 +16,11 @@ from app.tools.filesystem.schemas import (
     WriteFileArgs,
     WriteResult,
 )
+from app.tools.workspace import get_workspace
 
 
 def _build_provider() -> FilesystemProvider:
-    return LocalFilesystemProvider(get_settings().workspace_roots)
+    return LocalFilesystemProvider(get_workspace())
 
 
 class ReadFileTool(FilesystemTool):

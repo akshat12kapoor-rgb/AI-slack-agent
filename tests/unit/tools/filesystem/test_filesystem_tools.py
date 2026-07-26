@@ -17,11 +17,12 @@ from app.tools.filesystem.schemas import (
     SearchTextArgs,
     WriteFileArgs,
 )
+from app.tools.workspace import Workspace
 
 
 @pytest.fixture
 def provider(tmp_path):
-    return LocalFilesystemProvider(roots=[str(tmp_path)])
+    return LocalFilesystemProvider(Workspace([str(tmp_path)]))
 
 
 def test_read_file_tool_is_not_approval_gated_and_delegates(tmp_path, provider):

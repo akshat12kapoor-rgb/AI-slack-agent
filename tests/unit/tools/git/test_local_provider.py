@@ -3,6 +3,7 @@ import subprocess
 import pytest
 
 from app.tools.git.providers.local_provider import LocalGitProvider
+from app.tools.workspace import Workspace
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def repo(tmp_path):
 
 @pytest.fixture
 def provider(tmp_path):
-    return LocalGitProvider(roots=[str(tmp_path)])
+    return LocalGitProvider(Workspace([str(tmp_path)]))
 
 
 def test_status_reports_an_untracked_file(repo, provider):
@@ -94,7 +95,7 @@ def test_commit_with_nothing_staged_raises(repo, provider):
 
 
 def test_repo_path_outside_workspace_root_is_rejected(tmp_path, repo):
-    provider = LocalGitProvider(roots=[str(tmp_path / "somewhere-else")])
+    provider = LocalGitProvider(Workspace([str(tmp_path / "somewhere-else")]))
 
     with pytest.raises(PermissionError):
         provider.status(str(repo))

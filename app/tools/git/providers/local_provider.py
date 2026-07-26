@@ -4,7 +4,7 @@ from pathlib import Path
 
 from app.tools.git.providers.base import GitProvider
 from app.tools.git.schemas import BranchResult, GitCommitInfo, GitStatusEntry, GitStatusResult
-from app.tools.sandbox import resolve_within_workspace
+from app.tools.workspace import Workspace
 
 _STATUS_CODES = {
     "M": "modified",
@@ -27,15 +27,14 @@ class LocalGitProvider(GitProvider):
     LISTS only -- never shell=True, never a string-built command -- since
     repo paths, file paths, and commit messages can all originate from
     LLM-controlled tool arguments. Every repo_path/file path is validated
-    through resolve_within_workspace() (app/tools/sandbox.py) before any
-    subprocess call touches it.
+    through the injected Workspace before any subprocess call touches it.
     """
 
-    def __init__(self, roots: list[str]):
-        self._roots = roots
+    def __init__(self, workspace: Workspace):
+        self._workspace = workspace
 
     def _resolve_repo(self, repo_path: str) -> Path:
-        return resolve_within_workspace(repo_path, self._roots)
+        return self._workspace.resolve(repo_path)
 
     def _run(self, repo_path: str, *args: str) -> str:
         resolved = self._resolve_repo(repo_path)
@@ -87,8 +86,12 @@ class LocalGitProvider(GitProvider):
         return BranchResult(current=current, branches=branches)
 
     def stage(self, repo_path: str, paths: list[str]) -> list[str]:
+        # git stages paths relative to the repository root, so each one is
+        # joined against the repo and re-validated -- Workspace.resolve_relative()
+        # owns that join so the next capability taking sub-root-relative
+        # arguments doesn't have to reinvent it.
         resolved_repo = self._resolve_repo(repo_path)
-        resolved_paths = [str(resolve_within_workspace(str(resolved_repo / p), self._roots)) for p in paths]
+        resolved_paths = [str(self._workspace.resolve_relative(resolved_repo, p)) for p in paths]
         self._run(repo_path, "add", "--", *resolved_paths)
         return paths
 

@@ -1,11 +1,12 @@
 import pytest
 
 from app.tools.filesystem.providers.local_provider import LocalFilesystemProvider
+from app.tools.workspace import Workspace
 
 
 @pytest.fixture
 def provider(tmp_path):
-    return LocalFilesystemProvider(roots=[str(tmp_path)])
+    return LocalFilesystemProvider(Workspace([str(tmp_path)]))
 
 
 def test_read_file_returns_contents(tmp_path, provider):

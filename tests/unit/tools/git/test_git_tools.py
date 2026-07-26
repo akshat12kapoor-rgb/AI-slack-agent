@@ -5,6 +5,7 @@ import pytest
 from app.tools.git.git_tools import BranchTool, CommitTool, DiffTool, LogTool, StageTool, StatusTool
 from app.tools.git.providers.local_provider import LocalGitProvider
 from app.tools.git.schemas import CommitArgs, DiffArgs, LogArgs, RepoPathArgs, StageArgs
+from app.tools.workspace import Workspace
 
 
 @pytest.fixture
@@ -30,7 +31,7 @@ def repo(tmp_path):
 
 @pytest.fixture
 def provider(tmp_path):
-    return LocalGitProvider(roots=[str(tmp_path)])
+    return LocalGitProvider(Workspace([str(tmp_path)]))
 
 
 def test_status_tool_is_not_approval_gated(repo, provider):

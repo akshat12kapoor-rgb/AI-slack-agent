@@ -1,14 +1,14 @@
 from pydantic import BaseModel
 
-from app.config.settings import get_settings
 from app.tools.git.base import GitTool
 from app.tools.git.providers.base import GitProvider
 from app.tools.git.providers.local_provider import LocalGitProvider
 from app.tools.git.schemas import CommitArgs, CommitResult, DiffArgs, DiffResult, LogArgs, LogResult, RepoPathArgs, StageArgs, StageResult
+from app.tools.workspace import get_workspace
 
 
 def _build_provider() -> GitProvider:
-    return LocalGitProvider(get_settings().workspace_roots)
+    return LocalGitProvider(get_workspace())
 
 
 class StatusTool(GitTool):

@@ -1,0 +1,119 @@
+import pytest
+
+from app.tools.workspace import Workspace
+
+
+def test_rejects_everything_when_no_roots_configured(tmp_path):
+    target = tmp_path / "file.txt"
+    target.write_text("hi")
+
+    with pytest.raises(PermissionError, match="No workspace roots"):
+        Workspace([]).resolve(str(target))
+
+
+def test_accepts_a_path_inside_the_root(tmp_path):
+    target = tmp_path / "file.txt"
+    target.write_text("hi")
+
+    assert Workspace([str(tmp_path)]).resolve(str(target)) == target.resolve()
+
+
+def test_accepts_a_nested_path_inside_the_root(tmp_path):
+    (tmp_path / "subdir").mkdir()
+    target = tmp_path / "subdir" / "file.txt"
+    target.write_text("hi")
+
+    assert Workspace([str(tmp_path)]).resolve(str(target)) == target.resolve()
+
+
+def test_accepts_the_root_itself(tmp_path):
+    assert Workspace([str(tmp_path)]).resolve(str(tmp_path)) == tmp_path.resolve()
+
+
+def test_rejects_a_path_outside_all_roots(tmp_path):
+    outside = tmp_path.parent / "definitely-not-the-workspace"
+
+    with pytest.raises(PermissionError, match="outside all configured workspace roots"):
+        Workspace([str(tmp_path)]).resolve(str(outside))
+
+
+def test_rejects_a_symlink_that_escapes_the_workspace(tmp_path):
+    workspace_dir = tmp_path / "workspace"
+    workspace_dir.mkdir()
+    outside_secret = tmp_path / "secret.txt"
+    outside_secret.write_text("do not read me")
+    escape_link = workspace_dir / "escape"
+    escape_link.symlink_to(outside_secret)
+
+    with pytest.raises(PermissionError, match="outside all configured workspace roots"):
+        Workspace([str(workspace_dir)]).resolve(str(escape_link))
+
+
+def test_accepts_a_path_matching_any_of_multiple_configured_roots(tmp_path):
+    root_a = tmp_path / "a"
+    root_b = tmp_path / "b"
+    root_a.mkdir()
+    root_b.mkdir()
+    target = root_b / "file.txt"
+    target.write_text("hi")
+
+    workspace = Workspace([str(root_a), str(root_b)])
+
+    assert workspace.resolve(str(target)) == target.resolve()
+
+
+def test_roots_property_exposes_resolved_roots(tmp_path):
+    workspace = Workspace([str(tmp_path)])
+
+    assert workspace.roots == [tmp_path.resolve()]
+
+
+def test_roots_property_returns_a_copy(tmp_path):
+    workspace = Workspace([str(tmp_path)])
+
+    workspace.roots.append(tmp_path / "sneaky")
+
+    assert workspace.roots == [tmp_path.resolve()]
+
+
+def test_resolve_relative_joins_against_the_base(tmp_path):
+    base = tmp_path / "repo"
+    base.mkdir()
+    target = base / "notes.md"
+    target.write_text("hi")
+
+    assert Workspace([str(tmp_path)]).resolve_relative(base, "notes.md") == target.resolve()
+
+
+def test_resolve_relative_rejects_a_traversal_that_escapes_the_workspace(tmp_path):
+    base = tmp_path / "repo"
+    base.mkdir()
+    outside = tmp_path.parent / "outside.txt"
+    outside.write_text("secret")
+
+    with pytest.raises(PermissionError, match="outside all configured workspace roots"):
+        Workspace([str(tmp_path)]).resolve_relative(base, f"../../{outside.name}")
+
+
+def test_resolve_relative_allows_traversal_that_stays_inside_the_workspace(tmp_path):
+    base = tmp_path / "repo"
+    base.mkdir()
+    sibling = tmp_path / "sibling.txt"
+    sibling.write_text("fine")
+
+    assert Workspace([str(tmp_path)]).resolve_relative(base, "../sibling.txt") == sibling.resolve()
+
+
+def test_get_workspace_reads_configured_roots(tmp_path, monkeypatch):
+    from app.config.settings import Settings
+    from app.tools import workspace as workspace_module
+
+    get_workspace = workspace_module.get_workspace
+    get_workspace.cache_clear()
+    monkeypatch.setattr(
+        workspace_module, "get_settings", lambda: Settings(workspace_roots=[str(tmp_path)])
+    )
+    try:
+        assert get_workspace().roots == [tmp_path.resolve()]
+    finally:
+        get_workspace.cache_clear()

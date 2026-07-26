@@ -520,13 +520,46 @@ already use, so JARVIS can act on code as well as on personal data. Neither requ
 any change to `CoreAgent`, `ToolRegistry`, `WorkflowEngine`, or the approval flow —
 adding a capability really is just adding modules under `app/tools/`.
 
-### Sandboxing (`app/tools/sandbox.py`)
+### Workspace (`app/tools/workspace.py`)
 
-One shared function, `resolve_within_workspace(path, roots)`, owned by neither
-capability and used by both. It resolves a path to absolute + **symlink-resolved**
-form and verifies it lands under a configured root — symlink resolution is the part
-that actually matters, since checking the raw path string would let a symlink placed
+`Workspace` is a small **value object**: the validated project roots JARVIS may
+touch, plus the path resolution every capability needs to stay inside them. It has
+exactly two operations — `resolve(path)` and `resolve_relative(base, path)` — and a
+`roots` property. It resolves a path to absolute + **symlink-resolved** form and
+verifies it lands under a configured root; symlink resolution is the part that
+actually matters, since checking the raw path string would let a symlink placed
 inside the workspace point outside it and slip through.
+
+It was introduced *after* Filesystem and Git shipped, on evidence rather than
+anticipation: both providers had independently grown the same `roots` field and the
+same sandbox call, and Git had additionally grown its own repo-relative join
+(`resolved_repo / p`, then re-validate) — workspace logic living inside a git
+provider, which the next capability taking sub-root-relative arguments would have
+had to reinvent. That join is now `Workspace.resolve_relative()`, which validates
+the *joined* result, so a traversal escaping the workspace is rejected regardless of
+what `base` is.
+
+`get_workspace()` (`@lru_cache`) is the single place workspace configuration is
+read, so capabilities can't drift apart on it; both `filesystem_tools.py` and
+`git_tools.py` build their providers from it.
+
+**Deliberately *not* an execution context.** It resolves and validates paths and
+does nothing else. Capabilities that later need a cwd, an environment, or a
+long-lived process (Terminal, LSP, build systems) should own that themselves rather
+than growing it here.
+
+**Deliberately no `repo_root()`.** Repository discovery was considered and left out:
+only Git would use it today, `git -C` already resolves the repo itself, and adding
+it would make the value object know git exists. It goes in when a second capability
+creates real pressure for it — the same standard that justified `Workspace` itself.
+Implementing the refactor confirmed the call: nothing in either provider got simpler
+for having it.
+
+`Workspace` holds *roots* (plural), matching the existing `Settings.workspace_roots`
+shape, rather than modelling one project each with a registry above it. Whether a
+workspace is "one project" or "the sandbox boundary" is a real question — but it's
+one Terminal/LSP/build systems will answer with evidence, and splitting into two
+abstractions now would add a second concept with no current pressure.
 
 `Settings.workspace_roots` (`WORKSPACE_ROOTS`, a JSON array string) is **empty by
 default — fail closed**: with nothing configured, every filesystem and git operation
@@ -546,8 +579,9 @@ roots), not by extra code.
 
 `FilesystemProvider` ABC + `LocalFilesystemProvider`. Unlike Calendar/Gmail there's
 no Mock/Real split — there's no external API to fake, so tests point the one real
-implementation at pytest's `tmp_path`. Every provider method routes through
-`resolve_within_workspace()`; no code path touches a path without it.
+implementation at pytest's `tmp_path` (via a `Workspace` rooted there). Every
+provider method routes through `Workspace.resolve()`; no code path touches a path
+without it.
 
 | Tool | Approval | Notes |
 |---|---|---|

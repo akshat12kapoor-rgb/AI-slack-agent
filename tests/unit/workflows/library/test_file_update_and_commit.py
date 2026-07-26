@@ -8,6 +8,7 @@ from app.tools.filesystem.filesystem_tools import ReadFileTool, WriteFileTool
 from app.tools.filesystem.providers.local_provider import LocalFilesystemProvider
 from app.tools.git.git_tools import CommitTool, DiffTool, StageTool
 from app.tools.git.providers.local_provider import LocalGitProvider
+from app.tools.workspace import Workspace
 from app.workflows.engine import WorkflowEngine
 from app.workflows.library.file_update_and_commit import file_update_and_commit_workflow
 from app.workflows.runs import WorkflowRunStore
@@ -37,8 +38,8 @@ def repo(tmp_path):
 
 @pytest.fixture
 def tool_registry(tmp_path):
-    fs_provider = LocalFilesystemProvider(roots=[str(tmp_path)])
-    git_provider = LocalGitProvider(roots=[str(tmp_path)])
+    fs_provider = LocalFilesystemProvider(Workspace([str(tmp_path)]))
+    git_provider = LocalGitProvider(Workspace([str(tmp_path)]))
     return FakeRegistry(
         {
             "read_file": ReadFileTool(fs_provider),

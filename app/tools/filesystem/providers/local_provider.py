@@ -2,21 +2,20 @@ from pathlib import Path
 
 from app.tools.filesystem.providers.base import FilesystemProvider
 from app.tools.filesystem.schemas import DirectoryEntry, TextMatch
-from app.tools.sandbox import resolve_within_workspace
+from app.tools.workspace import Workspace
 
 
 class LocalFilesystemProvider(FilesystemProvider):
-    """Direct OS filesystem access, confined to `roots` via
-    resolve_within_workspace() (app/tools/sandbox.py) on every single call --
-    there is no code path here that touches a path without going through it
-    first.
+    """Direct OS filesystem access, confined to the injected Workspace via
+    workspace.resolve() on every single call -- there is no code path here that
+    touches a path without going through it first.
     """
 
-    def __init__(self, roots: list[str]):
-        self._roots = roots
+    def __init__(self, workspace: Workspace):
+        self._workspace = workspace
 
     def _resolve(self, path: str) -> Path:
-        return resolve_within_workspace(path, self._roots)
+        return self._workspace.resolve(path)
 
     def read_file(self, path: str) -> str:
         resolved = self._resolve(path)
