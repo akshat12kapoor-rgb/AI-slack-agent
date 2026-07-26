@@ -1,6 +1,10 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+import structlog
+
+logger = structlog.get_logger(__name__)
+
 
 @dataclass
 class WorkflowContext:
@@ -67,6 +71,15 @@ class WorkflowDefinition:
     description: str
     start_step_id: str
     steps: dict[str, WorkflowStep]
+    # Routing metadata, consumed by WorkflowSelector implementations
+    # (app/workflows/routing/) to decide whether a conversational message
+    # matches this workflow well enough to invoke it instead of the normal
+    # tool-calling loop. Deliberately narrower than Tool's category/keywords/
+    # verbs/entities/priority (app/tools/base.py): workflows are coarse-grained,
+    # so a single keywords set carries the whole signal -- no verb/entity tiers.
+    category: str = "general"
+    keywords: frozenset[str] = frozenset()
+    priority: float = 1.0
 
     def __post_init__(self) -> None:
         if self.start_step_id not in self.steps:
@@ -81,3 +94,9 @@ class WorkflowDefinition:
                         f"WorkflowDefinition {self.name!r}: step {step.id!r} "
                         f"references unknown step {target!r}"
                     )
+        if self.category == "general" and not self.keywords:
+            logger.warning(
+                "workflow_missing_routing_metadata",
+                workflow_name=self.name,
+                hint="set category/keywords so this workflow can be found by a WorkflowSelector",
+            )
