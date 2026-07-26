@@ -222,6 +222,88 @@ from 60.3s to 16.8s. Filtering mostly wins by excluding whole unrelated capabili
 (e.g. dropping all of Calendar once "email" is mentioned), not by precisely picking
 one tool out of twenty — that's expected and fine.
 
+## Workflow Engine
+
+`CoreAgent`'s tool loop (`app/agent/core_agent.py`) is a single execution model:
+the LLM decides the next tool call, one at a time, based on live conversation state.
+That's the right fit for open-ended requests, but it can't express a **repeatable,
+predefined procedure** — a fixed multi-step sequence with its own retry/branching/
+approval rules, decided once by a developer rather than improvised by the model on
+every run. The Workflow Engine (`app/workflows/`) adds that as a second, separate
+execution mode, alongside `CoreAgent`, not inside it.
+
+**Planning vs. execution**, concretely:
+- `WorkflowDefinition` (`app/workflows/base.py`) is the planning artifact — an
+  immutable, developer-authored graph of `WorkflowStep`s, discovered by
+  `WorkflowRegistry` (`app/workflows/registry.py`) the exact same way
+  `ToolRegistry` discovers Tools: one module, one module-level instance, zero
+  manual registration.
+- `WorkflowEngine` (`app/workflows/engine.py`) is the execution side — a
+  deterministic interpreter that walks the graph, resolving each step's tool via
+  the existing `ToolRegistry` and calling it through a small shared helper,
+  `execute_tool()` (`app/tools/execution.py`), that both `CoreAgent` and
+  `WorkflowEngine` use for the "validate args, call `Tool.execute()`" step (each
+  layers its own error-handling policy on top: `CoreAgent` turns a failure into a
+  conversational message fed back to the LLM; `WorkflowEngine` retries it or
+  follows `on_failure`). **It never calls an LLM to decide what happens next** —
+  every branch, retry, and approval gate was already decided when the
+  `WorkflowDefinition` was authored.
+
+**Step shape** (`WorkflowStep`): `tool_name` + `build_args` (a plain Python
+callable — no templating/expression language, same "deterministic, implemented
+entirely in Python" philosophy as `KeywordToolRouter`'s scoring), `next` (the
+unconditional continuation), an optional `condition` callable for dynamic
+branching (called with the accumulated `WorkflowContext` after a step succeeds; a
+non-`None` return overrides `next`), `on_failure` (a step to jump to once retries
+are exhausted), and a `retry_policy` (`max_attempts`/`backoff_seconds`, defaulting
+to no retry — explicit per-step opt-in, not automatic).
+
+**Approval checkpoints reuse the existing gate, not a new one.** A step defers to
+the resolved Tool's own `requires_approval` flag — the same flag `CoreAgent`
+already checks — so nothing about workflows can bypass approval.
+`requires_approval_override=True` can *add* a gate for a step that's risky in this
+specific workflow's context; it can never remove one the Tool itself declares.
+
+**Parallel execution (future, zero-cost hook only).** `WorkflowStep.next` is
+already a tuple, not a single id, so the data model supports a step naming several
+successors today. v1's engine still only ever follows one (`next[0]`) — building a
+real concurrent scheduler now, with nothing yet exercising it, would be exactly the
+overengineering this design deliberately avoided. Swapping in `asyncio.gather` (or
+similar) for independent ready steps later is a pure `WorkflowEngine`-internal
+change; `WorkflowStep`/`WorkflowDefinition` won't need to change shape for it —
+same forward-compatible-dataclass pattern as `RoutingQuery` for `ToolRouter`.
+
+**Integration surface — nothing existing changed shape:**
+- `CoreAgent`: zero changes. It has no awareness workflows exist.
+- `ToolRouter`: zero changes, and not consulted — a workflow step already names
+  its exact tool explicitly, so there's no ambiguous natural-language query to
+  rank against.
+- `ConversationStore`: reused as-is (no new methods) — a run can optionally
+  attach to a conversation for a coherent transcript; one with no caller-supplied
+  `conversation_id` gets a synthetic one (`ensure_conversation`) so an approval
+  checkpoint still has a valid row to attach to.
+- `ConfirmationStore`: reused as-is except one additive, nullable
+  `PendingConfirmation.workflow_run_id` column (same pattern as this session's
+  earlier `tool_call_id`/`provider_metadata` additions) — the entire integration
+  surface. `ConfirmationStore.create()` gained one optional keyword argument;
+  every existing call site is unaffected. The Slack approval UI
+  (`app/interfaces/slack/bot.py`) needed **zero** changes: a `confirmation_id` is
+  opaque to it regardless of whether `CoreAgent` or `WorkflowEngine` created it.
+
+**API surface** (`app/api/routes/workflows.py`): `POST /workflows/{name}/run` and
+`POST /workflows/confirm`, mirroring `/chat` and `/chat/confirm` exactly.
+
+**What this deliberately does not do yet**, matching the brief to build clean
+interfaces without overengineering or autonomous behavior: no LLM-authored or
+dynamic plan generation (a `WorkflowDefinition` is hand-authored Python, same as a
+`Tool` subclass); no real concurrent execution (see above); no loop/for-each step
+type (a workflow is a DAG of calls, not a general programming model); no
+templating/expression language for arguments or conditions (plain callables cover
+it). No first real `WorkflowDefinition` has been built yet either — this is
+infrastructure, verified with an ad hoc workflow built from real Calendar tools
+against a `MockCalendarProvider` (approval pause → resolve → completion, persisted
+correctly in Postgres), not a committed example.
+
 ## Milestone 1 (current)
 
 Terminal → Core Agent (FastAPI) → Ollama → Calendar Tool → response, against the
