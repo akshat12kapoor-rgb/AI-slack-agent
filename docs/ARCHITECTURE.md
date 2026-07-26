@@ -513,11 +513,99 @@ Two real bugs caught only by testing against a real inbox, not synthetic data:
   `Settings.llm_timeout_seconds` (default 300s). See "Tool schema filtering" above
   for the actual fix to the underlying payload-size problem.
 
+## Phase 3 — Filesystem + Git (software engineering capabilities)
+
+Two new capabilities following the exact Provider → Tool pattern Calendar and Gmail
+already use, so JARVIS can act on code as well as on personal data. Neither required
+any change to `CoreAgent`, `ToolRegistry`, `WorkflowEngine`, or the approval flow —
+adding a capability really is just adding modules under `app/tools/`.
+
+### Sandboxing (`app/tools/sandbox.py`)
+
+One shared function, `resolve_within_workspace(path, roots)`, owned by neither
+capability and used by both. It resolves a path to absolute + **symlink-resolved**
+form and verifies it lands under a configured root — symlink resolution is the part
+that actually matters, since checking the raw path string would let a symlink placed
+inside the workspace point outside it and slip through.
+
+`Settings.workspace_roots` (`WORKSPACE_ROOTS`, a JSON array string) is **empty by
+default — fail closed**: with nothing configured, every filesystem and git operation
+raises `PermissionError`. There is no per-tool opt-out. Docker Compose sets it to
+`["/srv/app/workspace"]` and mounts `../workspace` there; `app/`, `secrets/`, and
+`config/` are deliberately *not* roots, so these tools cannot read JARVIS's own
+source or OAuth tokens. Live-verified: reads of `app/config/settings.py`,
+`secrets/token.json`, and `/etc/passwd` are all rejected, while a path inside the
+root works.
+
+**Known limitation, documented rather than defended against:** if a configured root
+sits *inside* an outer git repo, `git`'s own upward directory search could still
+find that outer repo's `.git`. Mitigated by convention (point roots at real repo
+roots), not by extra code.
+
+### Filesystem (`app/tools/filesystem/`)
+
+`FilesystemProvider` ABC + `LocalFilesystemProvider`. Unlike Calendar/Gmail there's
+no Mock/Real split — there's no external API to fake, so tests point the one real
+implementation at pytest's `tmp_path`. Every provider method routes through
+`resolve_within_workspace()`; no code path touches a path without it.
+
+| Tool | Approval | Notes |
+|---|---|---|
+| `read_file`, `list_directory`, `search_files`, `search_text` | no | read-only |
+| `write_file` | **yes** | fails if the file doesn't exist → "use create_file" |
+| `create_file` | **yes** | fails if it does exist → "use write_file" |
+
+The write/create split is deliberate: it makes an accidental silent overwrite via the
+wrong tool impossible rather than merely unlikely.
+
+### Git (`app/tools/git/`)
+
+`GitProvider` ABC + `LocalGitProvider`, shelling out to the real `git` binary via
+`subprocess.run()` with **argument lists only — never `shell=True`, never a
+string-built command**, since repo paths, file paths, and commit messages can all
+originate from LLM-controlled tool arguments. `git log` parsing uses non-printable
+field/record separators (`\x1f`/`\x1e`) so a commit message containing `|` or `,`
+can't be mistaken for a delimiter.
+
+| Tool | Approval |
+|---|---|
+| `git_status`, `git_diff`, `git_log`, `git_branch` | no |
+| `git_stage`, `git_commit` | **yes** |
+
+`git_stage` is gated even though staging is trivially reversible — "all mutating
+operations" taken literally, matching the existing precedent of gating
+reversible-but-stateful actions like `gmail_mark_read`.
+
+`python:3.12-slim` ships no `git` binary, so `docker/Dockerfile` now installs it.
+(Caught live: the first end-to-end run failed with `[Errno 2] No such file or
+directory: 'git'` because the Compose image hadn't been rebuilt after the Dockerfile
+change — the test image had been, which is exactly why the unit tests passed while
+the real app didn't.)
+
+### Demo workflow (`app/workflows/library/file_update_and_commit.py`)
+
+`read_file` → `write_file` → `git_diff` → `git_stage` → `git_commit`, the first
+committed `WorkflowDefinition`. It deliberately chains **three separate approval
+checkpoints** in one run rather than collapsing them: each tool's own
+`requires_approval` stays honest and independent, and a workflow pausing/resuming
+correctly three times is itself the useful validation.
+
+Its `category`/`keywords` are left at defaults on purpose — its `initial_input`
+needs exact structured parameters (real path, real file content, real repo path) no
+conversational message plausibly supplies, so it's meant for direct
+`POST /workflows/file_update_and_commit/run` invocation, not `WorkflowSelector`
+auto-invocation. The resulting `workflow_missing_routing_metadata` warning at import
+is expected, and noted in a code comment rather than suppressed.
+
+Live-verified against a real git repo: paused at write → approved → paused at stage
+→ approved → paused at commit → approved → completed, producing a real commit
+(`git log` confirms) with the file updated and a clean working tree.
+
 ## Repository layout
 
 Only directories that are actually populated exist; the rest of the long-term shape
-(`app/workflows/`, `app/software_factory/`, `app/services/`, etc.) is added when first
-needed, not stubbed out empty in advance.
+(`app/software_factory/`, `app/services/`, etc.) is added when first needed, not
+stubbed out empty in advance.
 
 ```
 app/
