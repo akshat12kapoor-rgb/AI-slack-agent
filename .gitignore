@@ -9,3 +9,6 @@ venv/
 postgres_data/
 secrets/
 .oauth-venv/
+# Sandbox root for the Filesystem/Git capabilities -- holds the user's own
+# projects, which are not part of this repo.
+workspace/

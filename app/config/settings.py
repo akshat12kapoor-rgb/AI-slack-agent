@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     workflow_selector_enabled: bool = True
     workflow_selector_min_score: float = 0.2
 
+    # Filesystem/Git sandboxing (see ARCHITECTURE.md) -- every path either
+    # capability touches must resolve under one of these roots. Empty by
+    # default: fail closed, so filesystem/git tools refuse everything until
+    # explicitly configured (JSON array string, e.g. WORKSPACE_ROOTS=["/srv/app/workspace"]).
+    workspace_roots: list[str] = []
+
 
 @lru_cache
 def get_settings() -> Settings:
