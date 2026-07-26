@@ -10,6 +10,7 @@ from app.llm.base import LLMClient
 from app.memory.confirmation_store import ConfirmationStore
 from app.memory.conversation_store import ConversationStore
 from app.tools.base import Tool
+from app.tools.execution import execute_tool
 from app.tools.registry import ToolRegistry
 from app.tools.routing.base import RoutingQuery, ToolRouter
 from app.tools.routing.keyword_router import KeywordToolRouter
@@ -189,8 +190,7 @@ class CoreAgent:
 
     def _execute_tool(self, tool: Tool, arguments: dict) -> str:
         try:
-            args = tool.input_schema(**arguments)
-            result = tool.execute(args)
+            result = execute_tool(tool, arguments)
             return result.model_dump_json()
         except Exception as exc:  # noqa: BLE001 - fed back to the LLM as tool output, not raised
             logger.error("tool_execution_failed", tool_name=tool.name, error=str(exc))

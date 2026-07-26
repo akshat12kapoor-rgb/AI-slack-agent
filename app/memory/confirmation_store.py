@@ -19,6 +19,7 @@ class ConfirmationStore:
         tool_args: dict,
         summary: str,
         provider_metadata: dict | None = None,
+        workflow_run_id: str | None = None,
     ) -> PendingConfirmation:
         confirmation = PendingConfirmation(
             conversation_id=conversation_id,
@@ -27,6 +28,7 @@ class ConfirmationStore:
             tool_args=tool_args,
             summary=summary,
             provider_metadata=provider_metadata,
+            workflow_run_id=workflow_run_id,
         )
         self._session.add(confirmation)
         self._session.commit()

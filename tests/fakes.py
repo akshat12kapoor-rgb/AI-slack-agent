@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from app.llm.base import LLMClient, LLMResponse
 from app.tools.base import Tool
 from app.tools.routing.base import RankedTool, RoutingQuery, ToolRouter
+from app.workflows.base import WorkflowDefinition
 
 
 class FakeArgs(BaseModel):
@@ -71,6 +72,17 @@ class FakeToolRouter(ToolRouter):
         if self._ranking is not None:
             return self._ranking
         return [RankedTool(tool=tool, score=1.0) for tool in tools]
+
+
+class FakeWorkflowRegistry:
+    def __init__(self, workflows: dict[str, WorkflowDefinition]):
+        self._workflows = workflows
+
+    def get(self, name: str) -> WorkflowDefinition | None:
+        return self._workflows.get(name)
+
+    def all(self) -> list[WorkflowDefinition]:
+        return list(self._workflows.values())
 
 
 class FakeLLMClient(LLMClient):

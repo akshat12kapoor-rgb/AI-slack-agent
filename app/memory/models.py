@@ -65,6 +65,37 @@ class PendingConfirmation(Base):
     # so a Gemini "thinking" model's tool call still has its required
     # thought_signature when the tool result is finally persisted after approval.
     provider_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # NULL for a plain CoreAgent-issued confirmation (unchanged, existing behavior).
+    # Set only when WorkflowEngine created this confirmation, so
+    # WorkflowEngine.resolve_confirmation() can find the run it belongs to --
+    # ConfirmationStore itself needs no logic change for this to work.
+    workflow_run_id: Mapped[str | None] = mapped_column(ForeignKey("workflow_runs.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default=ConfirmationStatus.PENDING.value)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WorkflowRunStatus(str, Enum):
+    RUNNING = "running"
+    PAUSED_FOR_APPROVAL = "paused_for_approval"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class WorkflowRun(Base):
+    __tablename__ = "workflow_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    workflow_name: Mapped[str] = mapped_column(String(100))
+    # Optional: set only when a run is attached to a chat conversation, so
+    # WorkflowEngine can post progress/results into that same thread via the
+    # existing ConversationStore. A run triggered outside any conversation (e.g. a
+    # future scheduled trigger) leaves this NULL.
+    conversation_id: Mapped[str | None] = mapped_column(ForeignKey("conversations.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default=WorkflowRunStatus.RUNNING.value)
+    current_step_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # WorkflowContext.initial_input + .results, serialized -- the full state needed
+    # to resume this run after an approval checkpoint.
+    context: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
