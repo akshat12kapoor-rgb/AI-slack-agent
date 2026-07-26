@@ -6,23 +6,62 @@ from app.llm.base import LLMResponse, ToolCall
 from app.memory.confirmation_store import ConfirmationStore
 from app.memory.conversation_store import ConversationStore
 from app.tools.routing.base import RankedTool
-from tests.fakes import ApprovalTool, FakeLLMClient, FakeRegistry, FakeTool, FakeToolRouter
+from app.workflows.base import WorkflowDefinition, WorkflowStep
+from app.workflows.engine import WorkflowRunResult
+from app.workflows.routing.base import RankedWorkflow
+from tests.fakes import (
+    ApprovalTool,
+    FakeLLMClient,
+    FakeRegistry,
+    FakeTool,
+    FakeToolRouter,
+    FakeWorkflowEngine,
+    FakeWorkflowRegistry,
+    FakeWorkflowSelector,
+)
 
 
-def make_agent(db_session, llm, tools, tool_router=None):
+def make_agent(
+    db_session,
+    llm,
+    tools,
+    tool_router=None,
+    workflow_engine=None,
+    workflow_registry=None,
+    workflow_selector=None,
+):
     return CoreAgent(
         llm=llm,
         tool_registry=FakeRegistry(tools),
         conversation_store=ConversationStore(db_session),
         confirmation_store=ConfirmationStore(db_session),
         tool_router=tool_router,
+        workflow_engine=workflow_engine,
+        workflow_registry=workflow_registry,
+        workflow_selector=workflow_selector,
     )
 
 
 def _router_settings(**overrides):
-    defaults = {"tool_router_enabled": True, "tool_router_top_n": 10, "tool_router_min_score": 0.0}
+    defaults = {
+        "tool_router_enabled": True,
+        "tool_router_top_n": 10,
+        "tool_router_min_score": 0.0,
+        "workflow_selector_enabled": True,
+        "workflow_selector_min_score": 0.2,
+    }
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
+
+
+def _workflow(name: str) -> WorkflowDefinition:
+    return WorkflowDefinition(
+        name=name,
+        description="",
+        start_step_id="a",
+        steps={"a": WorkflowStep(id="a", tool_name="anything", build_args=lambda ctx: {})},
+        keywords=frozenset({name}),
+    )
 
 
 def test_returns_plain_message_when_no_tool_call(db_session):
@@ -311,3 +350,140 @@ def test_unknown_tool_request_still_produces_a_valid_message_sequence(db_session
     assert assistant_call["tool_calls"][0]["id"] == "call-x"
     assert tool_result["tool_call_id"] == "call-x"
     assert second_call_messages.index(assistant_call) < second_call_messages.index(tool_result)
+
+
+def test_matching_workflow_is_invoked_instead_of_the_tool_loop(db_session):
+    workflow = _workflow("briefing")
+    llm = FakeLLMClient([])
+    engine = FakeWorkflowEngine([WorkflowRunResult(type="completed", run_id="run-1", content="All done.")])
+    agent = make_agent(
+        db_session,
+        llm,
+        {},
+        workflow_engine=engine,
+        workflow_registry=FakeWorkflowRegistry({"briefing": workflow}),
+        workflow_selector=FakeWorkflowSelector(),
+    )
+
+    result = agent.handle_message("conv-w1", "give me my morning briefing")
+
+    assert result.type == "message"
+    assert result.content == "All done."
+    assert len(engine.start_calls) == 1
+    started_workflow, initial_input, conversation_id = engine.start_calls[0]
+    assert started_workflow is workflow
+    assert initial_input == {"message": "give me my morning briefing"}
+    assert conversation_id == "conv-w1"
+    assert llm.calls == []
+
+
+def test_low_scoring_workflow_falls_through_to_the_tool_loop(db_session):
+    workflow = _workflow("briefing")
+    llm = FakeLLMClient([LLMResponse(content="Hi there")])
+    engine = FakeWorkflowEngine([])
+    selector = FakeWorkflowSelector(ranking=[RankedWorkflow(workflow=workflow, score=0.0)])
+    agent = make_agent(
+        db_session,
+        llm,
+        {},
+        workflow_engine=engine,
+        workflow_registry=FakeWorkflowRegistry({"briefing": workflow}),
+        workflow_selector=selector,
+    )
+
+    result = agent.handle_message("conv-w2", "hello")
+
+    assert result.type == "message"
+    assert result.content == "Hi there"
+    assert engine.start_calls == []
+
+
+def test_workflow_selector_disabled_falls_through_to_the_tool_loop(db_session):
+    workflow = _workflow("briefing")
+    llm = FakeLLMClient([LLMResponse(content="Hi there")])
+    engine = FakeWorkflowEngine([])
+    agent = make_agent(
+        db_session,
+        llm,
+        {},
+        workflow_engine=engine,
+        workflow_registry=FakeWorkflowRegistry({"briefing": workflow}),
+        workflow_selector=FakeWorkflowSelector(),
+    )
+
+    with patch(
+        "app.agent.core_agent.get_settings", return_value=_router_settings(workflow_selector_enabled=False)
+    ):
+        result = agent.handle_message("conv-w3", "give me my morning briefing")
+
+    assert result.type == "message"
+    assert result.content == "Hi there"
+    assert engine.start_calls == []
+
+
+def test_paused_workflow_returns_confirmation_required(db_session):
+    workflow = _workflow("briefing")
+    llm = FakeLLMClient([])
+    engine = FakeWorkflowEngine(
+        [
+            WorkflowRunResult(
+                type="paused_for_approval", run_id="run-2", confirmation_id="conf-1", summary="Needs approval"
+            )
+        ]
+    )
+    agent = make_agent(
+        db_session,
+        llm,
+        {},
+        workflow_engine=engine,
+        workflow_registry=FakeWorkflowRegistry({"briefing": workflow}),
+        workflow_selector=FakeWorkflowSelector(),
+    )
+
+    result = agent.handle_message("conv-w4", "give me my morning briefing")
+
+    assert result.type == "confirmation_required"
+    assert result.confirmation_id == "conf-1"
+    assert result.summary == "Needs approval"
+
+
+def test_resolve_confirmation_delegates_workflow_confirmations_to_the_engine(db_session):
+    confirmations = ConfirmationStore(db_session)
+    conversations = ConversationStore(db_session)
+    conversations.ensure_conversation("conv-w5")
+    confirmation = confirmations.create(
+        "conv-w5", "call-1", "some_tool", {"x": 1}, "summary", workflow_run_id="run-3"
+    )
+    llm = FakeLLMClient([])
+    engine = FakeWorkflowEngine([WorkflowRunResult(type="completed", run_id="run-3", content="Workflow finished.")])
+    agent = make_agent(db_session, llm, {}, workflow_engine=engine)
+
+    result = agent.resolve_confirmation(confirmation.id, approved=True)
+
+    assert result.type == "message"
+    assert result.content == "Workflow finished."
+    assert engine.confirmation_calls == [(confirmation.id, True)]
+    history = conversations.get_history("conv-w5")
+    assert any(m["role"] == "assistant" and m["content"] == "Workflow finished." for m in history)
+
+
+def test_resolve_confirmation_for_plain_tool_call_ignores_workflow_engine(db_session):
+    # A CoreAgent construction site that happens to supply workflow_engine (e.g.
+    # the real app) must still resolve an ordinary, non-workflow confirmation
+    # (workflow_run_id is NULL) through the existing tool-confirmation path.
+    tool = ApprovalTool()
+    llm = FakeLLMClient(
+        [
+            LLMResponse(content=None, tool_calls=[ToolCall(name="approval_tool", arguments={"x": 5})]),
+            LLMResponse(content="Done, value is 5"),
+        ]
+    )
+    engine = FakeWorkflowEngine([])
+    agent = make_agent(db_session, llm, {"approval_tool": tool}, workflow_engine=engine)
+    pending = agent.handle_message("conv-w6", "do the risky thing")
+
+    result = agent.resolve_confirmation(pending.confirmation_id, approved=True)
+
+    assert tool.executed_with == [5]
+    assert result.content == "Done, value is 5"
+    assert engine.confirmation_calls == []

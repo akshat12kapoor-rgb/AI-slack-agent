@@ -4,6 +4,8 @@ from app.llm.base import LLMClient, LLMResponse
 from app.tools.base import Tool
 from app.tools.routing.base import RankedTool, RoutingQuery, ToolRouter
 from app.workflows.base import WorkflowDefinition
+from app.workflows.engine import WorkflowRunResult
+from app.workflows.routing.base import RankedWorkflow, WorkflowSelector
 
 
 class FakeArgs(BaseModel):
@@ -83,6 +85,42 @@ class FakeWorkflowRegistry:
 
     def all(self) -> list[WorkflowDefinition]:
         return list(self._workflows.values())
+
+
+class FakeWorkflowSelector(WorkflowSelector):
+    """Returns a caller-supplied ranking (or a flat 1.0-score ranking of every
+    workflow if none is given), so CoreAgent tests can assert exactly when
+    workflow invocation is triggered without depending on
+    KeywordWorkflowSelector's real scoring logic."""
+
+    def __init__(self, ranking: list[RankedWorkflow] | None = None):
+        self._ranking = ranking
+
+    def select(self, query: RoutingQuery, workflows: list[WorkflowDefinition]) -> list[RankedWorkflow]:
+        if self._ranking is not None:
+            return self._ranking
+        return [RankedWorkflow(workflow=wf, score=1.0) for wf in workflows]
+
+
+class FakeWorkflowEngine:
+    """Records every start()/resolve_confirmation() call and returns a
+    caller-supplied queue of results, so CoreAgent tests can assert it handed
+    off correctly without exercising the real WorkflowEngine."""
+
+    def __init__(self, results: list[WorkflowRunResult]):
+        self._results = list(results)
+        self.start_calls: list[tuple[WorkflowDefinition, dict, str | None]] = []
+        self.confirmation_calls: list[tuple[str, bool]] = []
+
+    def start(
+        self, workflow: WorkflowDefinition, initial_input: dict, conversation_id: str | None = None
+    ) -> WorkflowRunResult:
+        self.start_calls.append((workflow, initial_input, conversation_id))
+        return self._results.pop(0)
+
+    def resolve_confirmation(self, confirmation_id: str, approved: bool) -> WorkflowRunResult:
+        self.confirmation_calls.append((confirmation_id, approved))
+        return self._results.pop(0)
 
 
 class FakeLLMClient(LLMClient):

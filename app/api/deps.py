@@ -13,6 +13,8 @@ from app.memory.db import get_session
 from app.tools.registry import ToolRegistry
 from app.workflows.engine import WorkflowEngine
 from app.workflows.registry import WorkflowRegistry
+from app.workflows.routing.base import WorkflowSelector
+from app.workflows.routing.keyword_selector import KeywordWorkflowSelector
 from app.workflows.runs import WorkflowRunStore
 
 
@@ -27,8 +29,23 @@ def get_workflow_registry() -> WorkflowRegistry:
 
 
 @lru_cache
+def get_workflow_selector() -> WorkflowSelector:
+    return KeywordWorkflowSelector()
+
+
+@lru_cache
 def get_llm_client() -> LLMClient:
     return build_llm_client(get_settings())
+
+
+def _build_workflow_engine(session: Session) -> WorkflowEngine:
+    return WorkflowEngine(
+        tool_registry=get_tool_registry(),
+        workflow_registry=get_workflow_registry(),
+        workflow_run_store=WorkflowRunStore(session),
+        confirmation_store=ConfirmationStore(session),
+        conversation_store=ConversationStore(session),
+    )
 
 
 def get_core_agent(session: Session = Depends(get_session)) -> CoreAgent:
@@ -37,14 +54,11 @@ def get_core_agent(session: Session = Depends(get_session)) -> CoreAgent:
         tool_registry=get_tool_registry(),
         conversation_store=ConversationStore(session),
         confirmation_store=ConfirmationStore(session),
+        workflow_engine=_build_workflow_engine(session),
+        workflow_registry=get_workflow_registry(),
+        workflow_selector=get_workflow_selector(),
     )
 
 
 def get_workflow_engine(session: Session = Depends(get_session)) -> WorkflowEngine:
-    return WorkflowEngine(
-        tool_registry=get_tool_registry(),
-        workflow_registry=get_workflow_registry(),
-        workflow_run_store=WorkflowRunStore(session),
-        confirmation_store=ConfirmationStore(session),
-        conversation_store=ConversationStore(session),
-    )
+    return _build_workflow_engine(session)

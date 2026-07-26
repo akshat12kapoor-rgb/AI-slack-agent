@@ -14,6 +14,9 @@ from app.tools.execution import execute_tool
 from app.tools.registry import ToolRegistry
 from app.tools.routing.base import RoutingQuery, ToolRouter
 from app.tools.routing.keyword_router import KeywordToolRouter
+from app.workflows.engine import WorkflowEngine, WorkflowRunResult
+from app.workflows.registry import WorkflowRegistry
+from app.workflows.routing.base import WorkflowSelector
 
 logger = structlog.get_logger(__name__)
 
@@ -43,6 +46,9 @@ class CoreAgent:
         conversation_store: ConversationStore,
         confirmation_store: ConfirmationStore,
         tool_router: ToolRouter | None = None,
+        workflow_engine: WorkflowEngine | None = None,
+        workflow_registry: WorkflowRegistry | None = None,
+        workflow_selector: WorkflowSelector | None = None,
     ):
         self._llm = llm
         self._tools = tool_registry
@@ -50,9 +56,22 @@ class CoreAgent:
         self._confirmations = confirmation_store
         self._router = tool_router or KeywordToolRouter()
         self._router.warm(self._tools.all())
+        # All three default to None -- workflow invocation is fully disabled and
+        # CoreAgent behaves exactly as it did before this feature existed unless
+        # every one of them is supplied (see app/api/deps.py for real wiring).
+        self._workflow_engine = workflow_engine
+        self._workflow_registry = workflow_registry
+        self._workflow_selector = workflow_selector
 
     def handle_message(self, conversation_id: str, user_message: str) -> AgentTurnResult:
         self._conversations.append_message(conversation_id, "user", user_message)
+
+        workflow_result = self._maybe_invoke_workflow(conversation_id, user_message)
+        if workflow_result is not None:
+            if workflow_result.type == "message":
+                self._conversations.append_message(conversation_id, "assistant", workflow_result.content or "")
+            return workflow_result
+
         history = self._conversations.get_history(conversation_id)
         messages = [{"role": "system", "content": build_system_prompt()}, *history]
 
@@ -61,10 +80,52 @@ class CoreAgent:
             self._conversations.append_message(conversation_id, "assistant", result.content or "")
         return result
 
+    def _maybe_invoke_workflow(self, conversation_id: str, user_message: str) -> AgentTurnResult | None:
+        if not (self._workflow_engine and self._workflow_registry and self._workflow_selector):
+            return None
+        if not get_settings().workflow_selector_enabled:
+            return None
+
+        workflows = self._workflow_registry.all()
+        if not workflows:
+            return None
+
+        ranked = self._workflow_selector.select(RoutingQuery(text=user_message), workflows)
+        if not ranked or ranked[0].score < get_settings().workflow_selector_min_score:
+            return None
+
+        chosen = ranked[0].workflow
+        logger.info("workflow_selected", workflow=chosen.name, score=ranked[0].score)
+        result = self._workflow_engine.start(chosen, {"message": user_message}, conversation_id)
+        return self._workflow_result_to_turn_result(result)
+
+    def _workflow_result_to_turn_result(self, result: WorkflowRunResult) -> AgentTurnResult:
+        if result.type == "paused_for_approval":
+            return AgentTurnResult(
+                type="confirmation_required", confirmation_id=result.confirmation_id, summary=result.summary
+            )
+        if result.type == "completed":
+            return AgentTurnResult(type="message", content=result.content or "Done.")
+        return AgentTurnResult(
+            type="message", content=f"I wasn't able to finish that workflow: {result.error}"
+        )
+
     def resolve_confirmation(self, confirmation_id: str, approved: bool) -> AgentTurnResult:
         confirmation = self._confirmations.get(confirmation_id)
         if confirmation is None:
             return AgentTurnResult(type="message", content="That confirmation no longer exists.")
+
+        if confirmation.workflow_run_id is not None:
+            if self._workflow_engine is None:
+                return AgentTurnResult(type="message", content="That confirmation no longer exists.")
+            result = self._workflow_engine.resolve_confirmation(confirmation_id, approved)
+            turn_result = self._workflow_result_to_turn_result(result)
+            if turn_result.type == "message":
+                self._conversations.append_message(
+                    confirmation.conversation_id, "assistant", turn_result.content or ""
+                )
+            return turn_result
+
         if confirmation.status != "pending":
             return AgentTurnResult(
                 type="message", content="That confirmation was already resolved."

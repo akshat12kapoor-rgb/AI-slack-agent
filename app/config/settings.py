@@ -46,6 +46,19 @@ class Settings(BaseSettings):
     tool_router_top_n: int = 10
     tool_router_min_score: float = 0.0
 
+    # Workflow discovery/invocation (see ARCHITECTURE.md) -- kill switch + score
+    # floor for the WorkflowSelector that decides whether a conversational message
+    # matches a predefined workflow well enough to hand the turn to WorkflowEngine.
+    # Higher floor than tool_router_min_score deliberately: picking the wrong tool
+    # subset just costs prompt size, picking the wrong workflow hands over the
+    # whole turn to a multi-step procedure the user didn't ask for. 0.2, not
+    # higher, because KeywordWorkflowSelector normalizes by the query's *total*
+    # word count -- live-verified that a realistic phrase ("please schedule a
+    # checkin on my calendar", 2 keyword hits out of 7 words) scores ~0.29, so a
+    # higher floor like 0.35 would silently never trigger on real sentences.
+    workflow_selector_enabled: bool = True
+    workflow_selector_min_score: float = 0.2
+
 
 @lru_cache
 def get_settings() -> Settings:
