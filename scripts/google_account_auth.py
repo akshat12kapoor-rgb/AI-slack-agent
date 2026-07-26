@@ -20,6 +20,7 @@ import json
 import pathlib
 from datetime import datetime, timezone
 
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -65,9 +66,20 @@ def get_credentials(token_path: pathlib.Path) -> Credentials:
     if creds and creds.valid and has_all_scopes:
         return creds
 
+    refreshed = False
     if creds and creds.expired and creds.refresh_token and has_all_scopes:
-        creds.refresh(Request())
-    else:
+        try:
+            creds.refresh(Request())
+            refreshed = True
+        except RefreshError:
+            # The refresh token itself is dead (revoked, or -- common for an app
+            # still in Google's "Testing" publishing status -- expired after 7
+            # days), not just the short-lived access token. No amount of retrying
+            # fixes that; fall through to full re-consent below instead of
+            # crashing.
+            print("Stored refresh token is no longer valid -- falling back to full re-consent.")
+
+    if not refreshed:
         if not CREDENTIALS_PATH.exists():
             raise SystemExit(
                 f"Missing {CREDENTIALS_PATH}. Copy your Google Cloud OAuth "
