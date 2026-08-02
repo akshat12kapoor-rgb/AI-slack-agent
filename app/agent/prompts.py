@@ -17,6 +17,33 @@ def _describe_accounts() -> str:
     )
 
 
+def _describe_workspace() -> str:
+    """Without this the filesystem/git tools are effectively unusable: their
+    schemas say paths must be "within a configured workspace root" but never say
+    what the roots *are*, so the model guesses '.', '~', or 'Desktop' and every
+    call fails the sandbox check (observed live before this was added)."""
+    settings = get_settings()
+    if not settings.workspace_roots:
+        return (
+            "No workspace roots are configured, so the filesystem and git tools "
+            "will reject every path. Tell the user that rather than guessing paths."
+        )
+    roots = ", ".join(settings.workspace_roots)
+    described = (
+        f"Filesystem and git tools can only access these workspace root(s): {roots}. "
+        "Always pass absolute paths under a root — never '.', '~', or a bare relative "
+        "name, which resolve outside the workspace and will be rejected. To see what "
+        "projects exist, call list_directory on a root itself."
+    )
+    if settings.workspace_excludes:
+        described += (
+            f" These names are blocked at any depth even inside a root: "
+            f"{', '.join(settings.workspace_excludes)}. They hold credentials and "
+            "config — don't try to read them, and don't work around the restriction."
+        )
+    return described
+
+
 def build_system_prompt() -> str:
     tz_name = get_settings().user_timezone
     now = datetime.now(ZoneInfo(tz_name))
@@ -50,5 +77,6 @@ def build_system_prompt() -> str:
         f"{tz_name} and pass datetimes to tools with that timezone's correct UTC offset "
         f"(the offset shown in the current time above), never a bare or UTC offset unless "
         f"{tz_name} actually is UTC. "
-        f"{_describe_accounts()}"
+        f"{_describe_accounts()} "
+        f"{_describe_workspace()}"
     )

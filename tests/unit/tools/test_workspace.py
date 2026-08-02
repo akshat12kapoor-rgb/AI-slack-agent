@@ -117,3 +117,109 @@ def test_get_workspace_reads_configured_roots(tmp_path, monkeypatch):
         assert get_workspace().roots == [tmp_path.resolve()]
     finally:
         get_workspace.cache_clear()
+
+
+# --- exclusions (deny beats allow) ------------------------------------------
+
+
+def test_no_excludes_by_default_in_the_value_object(tmp_path):
+    (tmp_path / ".env").write_text("SECRET=1")
+
+    assert Workspace([str(tmp_path)]).resolve(str(tmp_path / ".env")).name == ".env"
+
+
+def test_excluded_filename_is_denied_inside_an_allowed_root(tmp_path):
+    (tmp_path / ".env").write_text("GROQ_API_KEY=real-key")
+
+    with pytest.raises(PermissionError, match="workspace exclusion"):
+        Workspace([str(tmp_path)], excludes=[".env"]).resolve(str(tmp_path / ".env"))
+
+
+def test_excluded_directory_denies_everything_beneath_it(tmp_path):
+    secrets = tmp_path / "project" / "secrets"
+    secrets.mkdir(parents=True)
+    (secrets / "token.json").write_text("{}")
+
+    with pytest.raises(PermissionError, match="workspace exclusion"):
+        Workspace([str(tmp_path)], excludes=["secrets"]).resolve(str(secrets / "token.json"))
+
+
+def test_exclusion_applies_at_any_depth(tmp_path):
+    nested = tmp_path / "a" / "b" / "c" / "secrets"
+    nested.mkdir(parents=True)
+    (nested / "key.pem").write_text("x")
+
+    with pytest.raises(PermissionError, match="workspace exclusion"):
+        Workspace([str(tmp_path)], excludes=["secrets"]).resolve(str(nested / "key.pem"))
+
+
+def test_glob_patterns_are_supported(tmp_path):
+    (tmp_path / ".env.local").write_text("x")
+    workspace = Workspace([str(tmp_path)], excludes=[".env", ".env.*"])
+
+    with pytest.raises(PermissionError, match="workspace exclusion"):
+        workspace.resolve(str(tmp_path / ".env.local"))
+
+
+def test_a_symlink_pointing_at_an_excluded_file_is_denied(tmp_path):
+    # The exclusion is checked on the *resolved* path, so an innocuous-looking
+    # name can't be used to reach an excluded one.
+    (tmp_path / ".env").write_text("GROQ_API_KEY=real-key")
+    link = tmp_path / "harmless.txt"
+    link.symlink_to(tmp_path / ".env")
+
+    with pytest.raises(PermissionError, match="workspace exclusion"):
+        Workspace([str(tmp_path)], excludes=[".env"]).resolve(str(link))
+
+
+def test_non_excluded_siblings_remain_reachable(tmp_path):
+    project = tmp_path / "finance_tracker"
+    project.mkdir()
+    (project / "main.py").write_text("print('hi')")
+    (tmp_path / ".env").write_text("SECRET=1")
+
+    workspace = Workspace([str(tmp_path)], excludes=[".env", "secrets"])
+
+    assert workspace.resolve(str(project / "main.py")) == (project / "main.py").resolve()
+
+
+def test_resolve_relative_also_enforces_exclusions(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "secrets").mkdir(parents=True)
+    (repo / "secrets" / "token.json").write_text("{}")
+
+    with pytest.raises(PermissionError, match="workspace exclusion"):
+        Workspace([str(tmp_path)], excludes=["secrets"]).resolve_relative(repo, "secrets/token.json")
+
+
+def test_excludes_property_returns_a_copy(tmp_path):
+    workspace = Workspace([str(tmp_path)], excludes=[".env"])
+
+    workspace.excludes.append("sneaky")
+
+    assert workspace.excludes == [".env"]
+
+
+def test_get_workspace_passes_configured_excludes(tmp_path, monkeypatch):
+    from app.config.settings import Settings
+    from app.tools import workspace as workspace_module
+
+    get_workspace = workspace_module.get_workspace
+    get_workspace.cache_clear()
+    monkeypatch.setattr(
+        workspace_module,
+        "get_settings",
+        lambda: Settings(workspace_roots=[str(tmp_path)], workspace_excludes=[".env"]),
+    )
+    try:
+        assert get_workspace().excludes == [".env"]
+    finally:
+        get_workspace.cache_clear()
+
+
+def test_default_settings_exclude_credentials():
+    from app.config.settings import Settings
+
+    excludes = Settings().workspace_excludes
+    assert ".env" in excludes
+    assert "secrets" in excludes

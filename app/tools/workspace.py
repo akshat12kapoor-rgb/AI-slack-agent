@@ -1,3 +1,4 @@
+from fnmatch import fnmatch
 from functools import lru_cache
 from pathlib import Path
 
@@ -20,20 +21,45 @@ class Workspace:
     that needs it -- now `resolve_relative()` below).
     """
 
-    def __init__(self, roots: list[str]):
+    def __init__(self, roots: list[str], excludes: list[str] | None = None):
         self._roots = [Path(root).resolve() for root in roots]
+        self._excludes = list(excludes or [])
 
     @property
     def roots(self) -> list[Path]:
         return list(self._roots)
 
+    @property
+    def excludes(self) -> list[str]:
+        return list(self._excludes)
+
+    def _excluded_component(self, resolved: Path) -> str | None:
+        """Returns the first path component matching an exclude pattern, if any.
+
+        Matching per *component* rather than against the whole path means one
+        pattern covers a name wherever it appears -- `secrets` denies
+        `<any-project>/secrets/token.json` without needing a rule per project.
+        """
+        for part in resolved.parts:
+            for pattern in self._excludes:
+                if fnmatch(part, pattern):
+                    return part
+        return None
+
     def resolve(self, path: str) -> Path:
-        """Resolves `path` to an absolute, symlink-resolved location and verifies
-        it falls under one of this workspace's roots.
+        """Resolves `path` to an absolute, symlink-resolved location, verifies it
+        falls under one of this workspace's roots, and verifies no component is
+        excluded.
 
         Resolving symlinks (Path.resolve() does this) is what actually matters:
         checking the raw path string would let a symlink placed inside the
-        workspace point outside it and slip through untouched.
+        workspace point outside it -- or point *at* an excluded file from an
+        innocuous-looking name -- and slip through untouched.
+
+        Excludes are checked against the resolved path and deny even inside an
+        allowed root: deny beats allow. Roots are coarse (a whole projects
+        directory); excludes are what keep credentials unreachable when a root
+        legitimately contains something sensitive.
         """
         if not self._roots:
             raise PermissionError(
@@ -42,13 +68,19 @@ class Workspace:
             )
 
         resolved = Path(path).resolve()
-        for root in self._roots:
-            if resolved.is_relative_to(root):
-                return resolved
+        if not any(resolved.is_relative_to(root) for root in self._roots):
+            raise PermissionError(
+                f"Path {path!r} (resolved: {resolved}) is outside all configured workspace roots"
+            )
 
-        raise PermissionError(
-            f"Path {path!r} (resolved: {resolved}) is outside all configured workspace roots"
-        )
+        excluded = self._excluded_component(resolved)
+        if excluded is not None:
+            raise PermissionError(
+                f"Path {path!r} (resolved: {resolved}) is blocked: {excluded!r} matches a "
+                "configured workspace exclusion (Settings.workspace_excludes)"
+            )
+
+        return resolved
 
     def resolve_relative(self, base: Path, path: str) -> Path:
         """Resolves `path` interpreted relative to `base`, then validates the
@@ -68,4 +100,5 @@ def get_workspace() -> Workspace:
     """The one place workspace configuration is read, so capabilities can't
     drift apart on it. Fails closed: Settings.workspace_roots defaults to empty,
     and an empty Workspace rejects every path."""
-    return Workspace(get_settings().workspace_roots)
+    settings = get_settings()
+    return Workspace(settings.workspace_roots, settings.workspace_excludes)

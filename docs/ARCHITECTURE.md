@@ -614,12 +614,33 @@ abstractions now would add a second concept with no current pressure.
 
 `Settings.workspace_roots` (`WORKSPACE_ROOTS`, a JSON array string) is **empty by
 default — fail closed**: with nothing configured, every filesystem and git operation
-raises `PermissionError`. There is no per-tool opt-out. Docker Compose sets it to
-`["/srv/app/workspace"]` and mounts `../workspace` there; `app/`, `secrets/`, and
-`config/` are deliberately *not* roots, so these tools cannot read JARVIS's own
-source or OAuth tokens. Live-verified: reads of `app/config/settings.py`,
-`secrets/token.json`, and `/etc/passwd` are all rejected, while a path inside the
-root works.
+raises `PermissionError`. There is no per-tool opt-out.
+
+`Settings.workspace_excludes` (`WORKSPACE_EXCLUDES`, default
+`[".env", ".env.*", "secrets", ".git"]`) denies matching names **regardless of
+root — deny beats allow**. Matched with `fnmatch` against each *path component*, so
+one pattern covers a name wherever it appears at any depth, and checked against the
+*resolved* path so a symlink with an innocuous name can't reach an excluded file.
+
+Excludes exist because roots are necessarily coarse. Compose mounts the user's whole
+`~/Desktop/projects` tree at `/srv/app/projects` so JARVIS can work across all their
+projects — but that tree *contains the JARVIS repo*, so the root alone would expose
+`.env` (Groq/Gemini API keys, both Slack tokens) and `secrets/` (Google OAuth refresh
+token). That matters more than it would elsewhere because JARVIS reads emails and
+files: both are untrusted content, and a prompt injection in either could otherwise
+talk it into exfiltrating credentials to Slack.
+
+Excluding `.git` blocks reading `.git/config` via `read_file` but does **not** break
+the Git tools — they pass a repository root to `git -C`, never a path inside `.git`.
+Live-verified after repointing: all six projects listable; `JARVIS/.env`,
+`secrets/token.json`, `secrets/credentials.json`, `.git/config`, and `/etc/passwd`
+all rejected; `git_status`/`git_log` still working on the JARVIS repo itself.
+
+**The roots must also be named in the system prompt.** Tool schemas say paths must be
+"within a configured workspace root" but not what the roots *are*, so the model
+guessed `.`, `~`, and `Desktop` and every call failed the sandbox check — observed
+live twice. `_describe_workspace()` (`app/agent/prompts.py`) injects the actual roots
+and exclusions, without which these tools are effectively unusable.
 
 **Known limitation, documented rather than defended against:** if a configured root
 sits *inside* an outer git repo, `git`'s own upward directory search could still

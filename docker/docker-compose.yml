@@ -31,11 +31,16 @@ services:
       USER_TIMEZONE: Asia/Kolkata
       CALENDAR_PROVIDER: google
       GMAIL_PROVIDER: google
-      # Sandbox root for the Filesystem/Git capabilities. Only what's mounted
-      # at /srv/app/workspace is reachable -- app/, secrets/, and config/ are
-      # deliberately NOT workspace roots, so the tools can't read JARVIS's own
-      # source or credentials.
-      WORKSPACE_ROOTS: '["/srv/app/workspace"]'
+      # Sandbox root for the Filesystem/Git capabilities: the user's whole
+      # ~/Desktop/projects tree, mounted below. That tree CONTAINS the JARVIS
+      # repo, so the root alone is not sufficient protection -- WORKSPACE_EXCLUDES
+      # denies .env, secrets/, and .git by name at any depth, regardless of root
+      # (deny beats allow). Without it, read_file could reach JARVIS's own API
+      # keys and OAuth tokens, which matters because JARVIS reads emails and
+      # files: both are untrusted content and a prompt injection in either could
+      # otherwise talk it into exfiltrating credentials.
+      WORKSPACE_ROOTS: '["/srv/app/projects"]'
+      WORKSPACE_EXCLUDES: '[".env", ".env.*", "secrets", ".git"]'
     ports:
       - "8000:8000"
     volumes:
@@ -43,7 +48,7 @@ services:
       - ../tests:/srv/app/tests
       - ../secrets:/srv/app/secrets
       - ../config:/srv/app/config
-      - ../workspace:/srv/app/workspace
+      - ../..:/srv/app/projects
     depends_on:
       postgres:
         condition: service_healthy

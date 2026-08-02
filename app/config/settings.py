@@ -74,6 +74,15 @@ class Settings(BaseSettings):
     # default: fail closed, so filesystem/git tools refuse everything until
     # explicitly configured (JSON array string, e.g. WORKSPACE_ROOTS=["/srv/app/workspace"]).
     workspace_roots: list[str] = []
+    # Denied regardless of root -- deny beats allow. Matched with fnmatch against
+    # each *path component*, so one pattern covers a name wherever it appears.
+    # Roots are necessarily coarse (a whole projects directory); these are what
+    # keep credentials unreachable when a root legitimately contains something
+    # sensitive -- e.g. pointing a root at ~/Desktop/projects, which contains
+    # JARVIS's own .env and secrets/. That matters more than usual here because
+    # JARVIS reads emails and files: both are untrusted content, and a prompt
+    # injection in either could otherwise talk it into reading credentials out.
+    workspace_excludes: list[str] = [".env", ".env.*", "secrets", ".git"]
 
 
 @lru_cache
