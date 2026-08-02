@@ -33,6 +33,29 @@ class Workspace:
     def excludes(self) -> list[str]:
         return list(self._excludes)
 
+    def _to_absolute(self, path: str) -> Path:
+        """Interprets a relative path against the workspace roots rather than the
+        process's working directory.
+
+        Relative paths resolved against os.getcwd() always landed on /srv/app --
+        never a root -- so every relative path the model produced ('.',
+        'Desktop', 'JARVIS/app') failed with a confusing permission error. Roots
+        are the only meaningful base here, so `JARVIS/app/main.py` now just
+        works, and `.` means the root rather than a rejection.
+
+        This cannot widen the sandbox: the result is still validated against the
+        roots below, so '../../etc/passwd' is rejected exactly as before.
+        """
+        candidate = Path(path).expanduser()
+        if candidate.is_absolute():
+            return candidate.resolve()
+
+        resolved_candidates = [(root / candidate).resolve() for root in self._roots]
+        for resolved in resolved_candidates:
+            if resolved.exists():
+                return resolved
+        return resolved_candidates[0]
+
     def _excluded_component(self, resolved: Path) -> str | None:
         """Returns the first path component matching an exclude pattern, if any.
 
@@ -67,7 +90,7 @@ class Workspace:
                 "filesystem/git access is disabled until at least one is set."
             )
 
-        resolved = Path(path).resolve()
+        resolved = self._to_absolute(path)
         if not any(resolved.is_relative_to(root) for root in self._roots):
             raise PermissionError(
                 f"Path {path!r} (resolved: {resolved}) is outside all configured workspace roots"
@@ -93,6 +116,43 @@ class Workspace:
         of the workspace is rejected the same as any other escape.
         """
         return self.resolve(str(base / path))
+
+
+    def projects(self, limit: int = 30) -> list[str]:
+        """Top-level directory names under each root -- the "projects" a user
+        would name in conversation. Cheap (one iterdir per root) and small, which
+        is what makes it worth putting straight into the prompt instead of making
+        the model spend a list_directory call discovering it."""
+        names: list[str] = []
+        for root in self._roots:
+            if not root.is_dir():
+                continue
+            for child in sorted(root.iterdir()):
+                if not child.is_dir() or child.name.startswith("."):
+                    continue
+                if self._excluded_component(child) is not None:
+                    continue
+                names.append(child.name)
+                if len(names) >= limit:
+                    return names
+        return names
+
+
+def describe_workspace_for_tools() -> str:
+    """One short sentence appended to every filesystem/git tool schema.
+
+    Kept to a sentence deliberately: it is repeated across every selected tool
+    schema on every request, so it trades directly against the token budget the
+    ToolRouter and history window exist to protect.
+    """
+    workspace = get_workspace()
+    if not workspace.roots:
+        return "No workspace root is configured, so this tool will reject every path."
+    root = workspace.roots[0]
+    return (
+        f"Paths are relative to the workspace root {root} (e.g. 'my-project/src/main.py'), "
+        f"or absolute beneath it. Never pass '~' or paths outside the root."
+    )
 
 
 @lru_cache

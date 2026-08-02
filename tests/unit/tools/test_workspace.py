@@ -223,3 +223,123 @@ def test_default_settings_exclude_credentials():
     excludes = Settings().workspace_excludes
     assert ".env" in excludes
     assert "secrets" in excludes
+
+
+# --- relative paths resolve against the root, not the process CWD -----------
+
+
+def test_relative_path_resolves_against_the_root(tmp_path):
+    project = tmp_path / "my-project"
+    project.mkdir()
+    (project / "main.py").write_text("x")
+
+    resolved = Workspace([str(tmp_path)]).resolve("my-project/main.py")
+
+    assert resolved == (project / "main.py").resolve()
+
+
+def test_dot_means_the_root_rather_than_a_rejection(tmp_path):
+    # '.' previously resolved against the process CWD (/srv/app), which is never
+    # a root, so the model's most natural guess always failed.
+    assert Workspace([str(tmp_path)]).resolve(".") == tmp_path.resolve()
+
+
+def test_relative_traversal_out_of_the_root_is_still_rejected(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "outside.txt").write_text("secret")
+
+    with pytest.raises(PermissionError, match="outside all configured workspace roots"):
+        Workspace([str(root)]).resolve("../outside.txt")
+
+
+def test_relative_path_prefers_a_root_where_it_exists(tmp_path):
+    root_a = tmp_path / "a"
+    root_b = tmp_path / "b"
+    (root_a / "only-in-b").mkdir(parents=True)
+    (root_b / "only-in-b").mkdir(parents=True)
+    (root_b / "only-in-b" / "f.txt").write_text("x")
+
+    resolved = Workspace([str(root_a), str(root_b)]).resolve("only-in-b/f.txt")
+
+    assert resolved == (root_b / "only-in-b" / "f.txt").resolve()
+
+
+def test_tilde_is_not_silently_expanded_into_the_workspace(tmp_path):
+    with pytest.raises(PermissionError):
+        Workspace([str(tmp_path)]).resolve("~/secrets.txt")
+
+
+def test_relative_path_still_honours_exclusions(tmp_path):
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / ".env").write_text("KEY=1")
+
+    with pytest.raises(PermissionError, match="workspace exclusion"):
+        Workspace([str(tmp_path)], excludes=[".env"]).resolve("proj/.env")
+
+
+# --- projects listing -------------------------------------------------------
+
+
+def test_projects_lists_top_level_directories(tmp_path):
+    (tmp_path / "alpha").mkdir()
+    (tmp_path / "beta").mkdir()
+    (tmp_path / "loose_file.txt").write_text("x")
+
+    assert Workspace([str(tmp_path)]).projects() == ["alpha", "beta"]
+
+
+def test_projects_skips_dotfiles_and_excluded_names(tmp_path):
+    (tmp_path / "alpha").mkdir()
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / "secrets").mkdir()
+
+    assert Workspace([str(tmp_path)], excludes=["secrets"]).projects() == ["alpha"]
+
+
+def test_projects_respects_the_limit(tmp_path):
+    for i in range(10):
+        (tmp_path / f"p{i}").mkdir()
+
+    assert len(Workspace([str(tmp_path)]).projects(limit=3)) == 3
+
+
+def test_projects_is_empty_when_no_roots_configured():
+    assert Workspace([]).projects() == []
+
+
+# --- the per-tool schema hint -----------------------------------------------
+
+
+def test_describe_workspace_for_tools_names_the_root(tmp_path, monkeypatch):
+    from app.config.settings import Settings
+    from app.tools import workspace as workspace_module
+
+    workspace_module.get_workspace.cache_clear()
+    monkeypatch.setattr(
+        workspace_module, "get_settings", lambda: Settings(workspace_roots=[str(tmp_path)])
+    )
+    try:
+        hint = workspace_module.describe_workspace_for_tools()
+        assert str(tmp_path) in hint
+        assert "relative to the workspace root" in hint
+    finally:
+        workspace_module.get_workspace.cache_clear()
+
+
+def test_filesystem_and_git_schemas_carry_the_workspace_hint(tmp_path, monkeypatch):
+    from app.config.settings import Settings
+    from app.tools import workspace as workspace_module
+    from app.tools.filesystem.filesystem_tools import ReadFileTool
+    from app.tools.git.git_tools import StatusTool
+
+    workspace_module.get_workspace.cache_clear()
+    monkeypatch.setattr(
+        workspace_module, "get_settings", lambda: Settings(workspace_roots=[str(tmp_path)])
+    )
+    try:
+        for tool in (ReadFileTool(None), StatusTool(None)):
+            description = tool.to_ollama_schema()["function"]["description"]
+            assert str(tmp_path) in description, f"{tool.name} schema lacks the workspace root"
+    finally:
+        workspace_module.get_workspace.cache_clear()

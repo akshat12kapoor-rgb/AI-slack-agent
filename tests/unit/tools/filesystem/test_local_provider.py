@@ -43,6 +43,24 @@ def test_create_file_writes_new_file(tmp_path, provider):
     assert target.read_text() == "brand new"
 
 
+def test_create_file_creates_missing_parent_directories(tmp_path, provider):
+    # There is no create_directory tool, so without this a new project can never
+    # be scaffolded -- 'MyProject/src/main.py' has nowhere to land.
+    target = tmp_path / "MyProject" / "src" / "main.py"
+
+    provider.create_file(str(target), "print('hi')")
+
+    assert target.read_text() == "print('hi')"
+
+
+def test_create_file_cannot_create_parents_outside_the_workspace(tmp_path, provider):
+    outside = tmp_path.parent / "escaped" / "file.txt"
+
+    with pytest.raises(PermissionError):
+        provider.create_file(str(outside), "x")
+    assert not outside.parent.exists()
+
+
 def test_create_file_existing_target_raises(tmp_path, provider):
     target = tmp_path / "existing.txt"
     target.write_text("already here")

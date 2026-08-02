@@ -34,6 +34,13 @@ class LocalFilesystemProvider(FilesystemProvider):
         resolved = self._resolve(path)
         if resolved.exists():
             raise FileExistsError(f"{path!r} already exists -- use write_file to modify it")
+        # Create missing parent directories. Without this, scaffolding a new
+        # project is impossible: there is no create_directory tool, so
+        # 'MyProject/src/main.py' failed outright on a fresh tree and the model
+        # had no way to recover (observed live while creating three projects).
+        # Parents are created under the already-sandbox-validated path, so this
+        # can't write outside the workspace.
+        resolved.parent.mkdir(parents=True, exist_ok=True)
         resolved.write_text(content, encoding="utf-8")
         return len(content.encode("utf-8"))
 
