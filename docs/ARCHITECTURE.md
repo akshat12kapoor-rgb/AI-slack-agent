@@ -676,11 +676,23 @@ can't be mistaken for a delimiter.
 | Tool | Approval |
 |---|---|
 | `git_status`, `git_diff`, `git_log`, `git_branch` | no |
-| `git_stage`, `git_commit` | **yes** |
+| `git_init`, `git_stage`, `git_commit` | **yes** |
 
 `git_stage` is gated even though staging is trivially reversible — "all mutating
 operations" taken literally, matching the existing precedent of gating
 reversible-but-stateful actions like `gmail_mark_read`.
+
+`git_init` was added after the tools' first real use, which exposed the gap: JARVIS
+could stage and commit but never *start* a project. It is idempotent on an existing
+repository and creates the directory (including parents), since `git init <path>`
+does.
+
+Adding it surfaced a latent bug its own tests caught immediately. A freshly
+initialised repository has an **unborn `HEAD`**, so `rev-parse --abbrev-ref HEAD`
+fails outright ("ambiguous argument 'HEAD'") — meaning `git_status` and `git_branch`
+would have errored on *every* newly scaffolded project. Both now read the branch via
+`branch --show-current`, which works before the first commit, and `git_log` returns
+an empty list rather than raising, since an empty history is not an error.
 
 `python:3.12-slim` ships no `git` binary, so `docker/Dockerfile` now installs it.
 (Caught live: the first end-to-end run failed with `[Errno 2] No such file or

@@ -2,9 +2,17 @@ import subprocess
 
 import pytest
 
-from app.tools.git.git_tools import BranchTool, CommitTool, DiffTool, LogTool, StageTool, StatusTool
+from app.tools.git.git_tools import (
+    BranchTool,
+    CommitTool,
+    DiffTool,
+    InitTool,
+    LogTool,
+    StageTool,
+    StatusTool,
+)
 from app.tools.git.providers.local_provider import LocalGitProvider
-from app.tools.git.schemas import CommitArgs, DiffArgs, LogArgs, RepoPathArgs, StageArgs
+from app.tools.git.schemas import CommitArgs, DiffArgs, InitArgs, LogArgs, RepoPathArgs, StageArgs
 from app.tools.workspace import Workspace
 
 
@@ -32,6 +40,16 @@ def repo(tmp_path):
 @pytest.fixture
 def provider(tmp_path):
     return LocalGitProvider(Workspace([str(tmp_path)]))
+
+
+def test_init_tool_is_approval_gated_and_delegates(tmp_path, provider):
+    tool = InitTool(provider)
+
+    result = tool.execute(InitArgs(repo_path=str(tmp_path / "NewProj")))
+
+    assert tool.requires_approval is True
+    assert result.already_existed is False
+    assert (tmp_path / "NewProj" / ".git").is_dir()
 
 
 def test_status_tool_is_not_approval_gated(repo, provider):
@@ -93,7 +111,9 @@ def test_commit_tool_is_approval_gated_and_delegates(repo, provider):
     assert len(result.sha) == 40
 
 
-@pytest.mark.parametrize("tool_cls", [StatusTool, DiffTool, LogTool, BranchTool, StageTool, CommitTool])
+@pytest.mark.parametrize(
+    "tool_cls", [InitTool, StatusTool, DiffTool, LogTool, BranchTool, StageTool, CommitTool]
+)
 def test_every_git_tool_has_routing_metadata(provider, tool_cls):
     tool = tool_cls(provider)
     assert tool.category == "git"

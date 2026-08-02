@@ -11,6 +11,12 @@ class GitProvider(ABC):
     """
 
     @abstractmethod
+    def init(self, repo_path: str, initial_branch: str) -> bool:
+        """Creates a repository (and its directory) if absent. Returns True if a
+        repository was already there, in which case this is a no-op."""
+        raise NotImplementedError
+
+    @abstractmethod
     def status(self, repo_path: str) -> GitStatusResult:
         raise NotImplementedError
 

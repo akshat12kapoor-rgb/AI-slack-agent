@@ -7,6 +7,20 @@ class RepoPathArgs(BaseModel):
     repo_path: str = Field(description="Path to the git repository, within a configured workspace root")
 
 
+class InitArgs(BaseModel):
+    repo_path: str = Field(
+        description="Path for the new repository, within a configured workspace root. "
+        "Created if it doesn't exist."
+    )
+    initial_branch: str = Field(default="main", description="Name of the initial branch")
+
+
+class InitResult(BaseModel):
+    repo_path: str
+    initial_branch: str
+    already_existed: bool
+
+
 class GitStatusEntry(BaseModel):
     path: str
     status: str

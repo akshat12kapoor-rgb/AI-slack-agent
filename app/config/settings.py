@@ -43,7 +43,12 @@ class Settings(BaseSettings):
     # Tool Schema Filtering (see ARCHITECTURE.md) -- kill switch + tuning knobs for
     # the ToolRouter that picks which tool schemas get sent to the LLM each call.
     tool_router_enabled: bool = True
-    tool_router_top_n: int = 10
+    # 5, not 10: measured 2468 -> 1658 tokens per request at 37 registered tools,
+    # which is ~4 requests per minute instead of ~3 against Groq's 8000 TPM free
+    # tier. Tool schemas are the single largest fixed cost in a request, and the
+    # scoring is precise enough at this tool count that ranks 6-10 were rarely
+    # the tool actually chosen.
+    tool_router_top_n: int = 5
     tool_router_min_score: float = 0.0
 
     # Workflow discovery/invocation (see ARCHITECTURE.md) -- kill switch + score

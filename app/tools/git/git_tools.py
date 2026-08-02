@@ -3,12 +3,48 @@ from pydantic import BaseModel
 from app.tools.git.base import GitTool
 from app.tools.git.providers.base import GitProvider
 from app.tools.git.providers.local_provider import LocalGitProvider
-from app.tools.git.schemas import CommitArgs, CommitResult, DiffArgs, DiffResult, LogArgs, LogResult, RepoPathArgs, StageArgs, StageResult
+from app.tools.git.schemas import (
+    CommitArgs,
+    CommitResult,
+    DiffArgs,
+    DiffResult,
+    InitArgs,
+    InitResult,
+    LogArgs,
+    LogResult,
+    RepoPathArgs,
+    StageArgs,
+    StageResult,
+)
 from app.tools.workspace import get_workspace
 
 
 def _build_provider() -> GitProvider:
     return LocalGitProvider(get_workspace())
+
+
+class InitTool(GitTool):
+    name = "git_init"
+    description = (
+        "Create a new git repository, making the directory if it doesn't exist. "
+        "Use this before git_stage/git_commit on a project that isn't a repo yet. "
+        "Does nothing if a repository is already there. Requires user confirmation "
+        "before it takes effect."
+    )
+    input_schema = InitArgs
+    requires_approval = True
+    verbs = frozenset({"init", "initialize", "create"})
+
+    def __init__(self, provider: GitProvider):
+        self._provider = provider
+
+    def execute(self, args: InitArgs) -> BaseModel:
+        already_existed = self._provider.init(args.repo_path, args.initial_branch)
+        return InitResult(
+            repo_path=args.repo_path,
+            initial_branch=args.initial_branch,
+            already_existed=already_existed,
+        )
 
 
 class StatusTool(GitTool):
@@ -104,6 +140,7 @@ class CommitTool(GitTool):
 
 _provider = _build_provider()
 
+git_init_tool = InitTool(_provider)
 git_status_tool = StatusTool(_provider)
 git_diff_tool = DiffTool(_provider)
 git_log_tool = LogTool(_provider)

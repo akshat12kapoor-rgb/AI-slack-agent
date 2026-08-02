@@ -32,6 +32,67 @@ def provider(tmp_path):
     return LocalGitProvider(Workspace([str(tmp_path)]))
 
 
+def test_init_creates_a_new_repository(tmp_path, provider):
+    new_repo = tmp_path / "BrandNewProject"
+
+    already_existed = provider.init(str(new_repo), "main")
+
+    assert already_existed is False
+    assert (new_repo / ".git").is_dir()
+    assert provider.branch(str(new_repo)).current == "main"
+
+
+def test_init_creates_missing_parent_directories(tmp_path, provider):
+    nested = tmp_path / "a" / "b" / "NewRepo"
+
+    provider.init(str(nested), "main")
+
+    assert (nested / ".git").is_dir()
+
+
+def test_init_on_an_existing_repository_is_a_no_op(repo, provider):
+    before = provider.log(str(repo), max_count=10)
+
+    already_existed = provider.init(str(repo), "main")
+
+    assert already_existed is True
+    assert provider.log(str(repo), max_count=10)[0].sha == before[0].sha
+
+
+def test_init_respects_a_custom_initial_branch(tmp_path, provider):
+    new_repo = tmp_path / "CustomBranch"
+
+    provider.init(str(new_repo), "develop")
+
+    assert provider.branch(str(new_repo)).current == "develop"
+
+
+def test_init_outside_the_workspace_is_rejected(tmp_path):
+    from app.tools.workspace import Workspace
+
+    provider = LocalGitProvider(Workspace([str(tmp_path / "root")]))
+    escaped = tmp_path / "escaped-repo"
+
+    with pytest.raises(PermissionError):
+        provider.init(str(escaped), "main")
+    assert not escaped.exists()
+
+
+def test_init_then_stage_and_commit_round_trips(tmp_path, provider):
+    import subprocess as sp
+
+    new_repo = tmp_path / "FullFlow"
+    provider.init(str(new_repo), "main")
+    sp.run(["git", "-C", str(new_repo), "config", "user.email", "t@e.com"], check=True, capture_output=True)
+    sp.run(["git", "-C", str(new_repo), "config", "user.name", "T"], check=True, capture_output=True)
+    (new_repo / "README.md").write_text("# hi")
+
+    provider.stage(str(new_repo), ["README.md"])
+    provider.commit(str(new_repo), "Initial commit")
+
+    assert provider.log(str(new_repo), max_count=1)[0].message == "Initial commit"
+
+
 def test_status_reports_an_untracked_file(repo, provider):
     (repo / "new.txt").write_text("new")
 
@@ -110,3 +171,29 @@ def test_stage_path_escaping_the_workspace_is_rejected(tmp_path, repo, provider)
 
     with pytest.raises(PermissionError):
         provider.stage(str(repo), [f"../../{outside.name}"])
+
+
+def test_status_works_on_a_freshly_initialised_repo(tmp_path, provider):
+    # The state every git_init-ed project starts in: no commits yet.
+    new_repo = tmp_path / "Fresh"
+    provider.init(str(new_repo), "main")
+    (new_repo / "README.md").write_text("# hi")
+
+    result = provider.status(str(new_repo))
+
+    assert result.branch == "main"
+    assert any(e.path == "README.md" and e.status == "untracked" for e in result.entries)
+
+
+def test_branch_works_on_a_freshly_initialised_repo(tmp_path, provider):
+    new_repo = tmp_path / "Fresh2"
+    provider.init(str(new_repo), "main")
+
+    assert provider.branch(str(new_repo)).current == "main"
+
+
+def test_log_on_a_repo_with_no_commits_is_empty_not_an_error(tmp_path, provider):
+    new_repo = tmp_path / "Fresh3"
+    provider.init(str(new_repo), "main")
+
+    assert provider.log(str(new_repo), max_count=10) == []
