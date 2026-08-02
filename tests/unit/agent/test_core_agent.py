@@ -49,6 +49,7 @@ def _router_settings(**overrides):
         "tool_router_min_score": 0.0,
         "workflow_selector_enabled": True,
         "workflow_selector_min_score": 0.2,
+        "conversation_history_max_tokens": 3000,
     }
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
@@ -487,3 +488,63 @@ def test_resolve_confirmation_for_plain_tool_call_ignores_workflow_engine(db_ses
     assert tool.executed_with == [5]
     assert result.content == "Done, value is 5"
     assert engine.confirmation_calls == []
+
+
+def test_long_history_is_windowed_before_being_sent_to_the_llm(db_session):
+    # The measured bottleneck: CoreAgent re-sends history on every LLM call, so
+    # an unbounded thread multiplies straight into the provider's TPM limit.
+    conversations = ConversationStore(db_session)
+    for i in range(40):
+        conversations.append_message("conv-window", "user", f"question {i} " + "x" * 400)
+        conversations.append_message("conv-window", "assistant", f"answer {i} " + "y" * 400)
+
+    llm = FakeLLMClient([LLMResponse(content="ok")])
+    agent = make_agent(db_session, llm, {})
+
+    with patch("app.agent.core_agent.get_settings", return_value=_router_settings()):
+        agent.handle_message("conv-window", "one more question")
+
+    sent_messages = llm.calls[0][0]
+    stored = conversations.get_history("conv-window")
+    assert len(sent_messages) < len(stored)
+    # The newest exchange must survive, and the system prompt is always first.
+    assert sent_messages[0]["role"] == "system"
+    assert sent_messages[-1]["content"] == "one more question"
+
+
+def test_windowing_never_orphans_a_tool_result_in_what_is_sent(db_session):
+    conversations = ConversationStore(db_session)
+    for i in range(30):
+        conversations.append_message("conv-pairs", "user", f"q{i} " + "x" * 300)
+        conversations.append_tool_call("conv-pairs", f"call-{i}", "fake_tool", {"x": i})
+        conversations.append_tool_result("conv-pairs", f"call-{i}", "fake_tool", "r" * 300)
+        conversations.append_message("conv-pairs", "assistant", f"a{i}")
+
+    llm = FakeLLMClient([LLMResponse(content="ok")])
+    agent = make_agent(db_session, llm, {})
+
+    with patch("app.agent.core_agent.get_settings", return_value=_router_settings()):
+        agent.handle_message("conv-pairs", "next")
+
+    seen = set()
+    for message in llm.calls[0][0]:
+        for call in message.get("tool_calls") or []:
+            seen.add(call["id"])
+        if message.get("role") == "tool":
+            assert message["tool_call_id"] in seen
+
+
+def test_full_history_is_still_persisted_even_when_windowed(db_session):
+    conversations = ConversationStore(db_session)
+    for i in range(40):
+        conversations.append_message("conv-persist", "user", f"q{i} " + "x" * 400)
+        conversations.append_message("conv-persist", "assistant", f"a{i} " + "y" * 400)
+
+    llm = FakeLLMClient([LLMResponse(content="ok")])
+    agent = make_agent(db_session, llm, {})
+
+    with patch("app.agent.core_agent.get_settings", return_value=_router_settings()):
+        agent.handle_message("conv-persist", "next")
+
+    # Windowing affects only what is sent; the store remains the full record.
+    assert len(conversations.get_history("conv-persist")) == 82

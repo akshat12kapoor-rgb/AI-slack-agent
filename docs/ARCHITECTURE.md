@@ -126,6 +126,57 @@ Ollama/Groq, populated only when a backend actually sends one.
 [aistudio.google.com](https://aistudio.google.com) for what's current before assuming
 a model name from documentation (including this one) still works.
 
+## Conversation history window
+
+`CoreAgent` re-sends conversation history on every LLM call, and `_run_tool_loop`
+makes up to `MAX_TOOL_ITERATIONS` (5) calls per turn — so unbounded history
+multiplies straight into a provider's tokens-per-minute limit. Measured live: a
+46-message Slack thread reached **~20,400 tokens per request (~102,000 per turn)**
+and started 429ing. After windowing: **3,825 per request (~19,000 per turn)**, a
+5.3x reduction on the same conversation.
+
+`app/agent/history.py` selects the newest **complete conversation turns** that fit
+an approximate token budget (`Settings.conversation_history_max_tokens`, default
+3000; `0` disables it).
+
+**Why turns, not messages.** A turn is one user message plus everything that
+followed it until the next user message — assistant prose, assistant `tool_calls`,
+tool results, and any post-approval messages `resolve_confirmation()` appended. It
+is the smallest span that is *self-contained* under OpenAI-compatible tool-calling
+rules: an assistant `tool_calls` message and its matching `tool` results are always
+produced within one turn, so keeping or dropping whole turns can never orphan a
+tool result from its call. Slicing on message boundaries needs a repair pass
+afterwards and breaks the moment a new message shape appears — the same 400-causing
+invariant documented under "LLM / Tool-calling" above.
+
+**Approximate by design.** `estimate_tokens()` is `len(text) // 4` — no tokenizer
+dependency, no per-model encoding table, deterministic and identical across
+Ollama/Groq/Gemini. The budget exists to keep requests clear of a TPM ceiling, not
+to pack them against it.
+
+**Two deliberate properties.** The newest turn is always kept even if it alone
+exceeds the budget — a turn can't be split without risking the pairing invariant,
+so one oversized request beats dropping the exchange being answered. And windowing
+affects only what is *sent*: `ConversationStore` remains the complete record, since
+trimming is an LLM-request concern, not a memory one.
+
+**Room for summarisation, not summarisation.** `select_recent_turns()` returns
+`(kept, dropped)`. A future summariser condenses `dropped` into one synthetic
+message and prepends it to `kept` — no change to turn-splitting, budgeting, or
+`CoreAgent`. Nothing summarises today.
+
+### A quota that history size does *not* fix
+
+Diagnosing the above surfaced a separate limit worth recording: Gemini's free tier
+caps `gemini-3-flash` at **20 `generateContent` requests per day**
+(`GenerateRequestsPerDayPerProjectPerModel-FreeTier`). Since a single user turn can
+cost up to 5 requests, that is as few as **four messages per day** — and it is a
+request-count cap, so no amount of payload reduction affects it. The history window
+is what makes Groq a viable alternative (a windowed request is ~3,900 tokens,
+under Groq's measured 8,000 TPM free-tier limit; the untrimmed 20,400-token version
+would not have fit), but the reason to switch off Gemini free tier is the daily
+request cap, not payload size.
+
 ## Memory
 
 `app/memory/` is DB-backed (Postgres in Docker Compose, SQLite in tests) and

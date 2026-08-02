@@ -59,6 +59,16 @@ class Settings(BaseSettings):
     workflow_selector_enabled: bool = True
     workflow_selector_min_score: float = 0.2
 
+    # Conversation history window (see ARCHITECTURE.md). CoreAgent re-sends the
+    # history on every LLM call, up to MAX_TOOL_ITERATIONS times per turn, so
+    # unbounded history multiplies straight into the provider's tokens-per-minute
+    # limit -- a 46-message Slack thread reached ~20k tokens per request (~100k
+    # per turn) and started 429ing on Gemini live. 3000 keeps a full request near
+    # ~5k tokens including tool schemas, which fits even Groq's tight 8k TPM free
+    # tier (measured from its live rate-limit headers). Truncation is by whole
+    # conversation turns, so this is approximate by design. 0 disables trimming.
+    conversation_history_max_tokens: int = 3000
+
     # Filesystem/Git sandboxing (see ARCHITECTURE.md) -- every path either
     # capability touches must resolve under one of these roots. Empty by
     # default: fail closed, so filesystem/git tools refuse everything until

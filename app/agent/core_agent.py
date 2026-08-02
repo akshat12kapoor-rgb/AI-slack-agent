@@ -4,6 +4,7 @@ from typing import Literal
 
 import structlog
 
+from app.agent.history import trim_history
 from app.agent.prompts import build_system_prompt
 from app.config.settings import get_settings
 from app.llm.base import LLMClient
@@ -72,7 +73,7 @@ class CoreAgent:
                 self._conversations.append_message(conversation_id, "assistant", workflow_result.content or "")
             return workflow_result
 
-        history = self._conversations.get_history(conversation_id)
+        history = self._history_window(conversation_id)
         messages = [{"role": "system", "content": build_system_prompt()}, *history]
 
         result = self._run_tool_loop(conversation_id, messages, user_message)
@@ -154,7 +155,7 @@ class CoreAgent:
 
         messages = [
             {"role": "system", "content": build_system_prompt()},
-            *self._conversations.get_history(confirmation.conversation_id),
+            *self._history_window(confirmation.conversation_id),
         ]
         response = self._llm.chat(messages)
         content = response.content or "Done."
@@ -231,6 +232,21 @@ class CoreAgent:
         return AgentTurnResult(
             type="message", content="I wasn't able to finish that request — could you rephrase it?"
         )
+
+    def _history_window(self, conversation_id: str) -> list[dict]:
+        """Full history is always persisted; only what gets *sent* is windowed.
+        The store stays the complete record -- trimming is an LLM-request
+        concern, not a memory one."""
+        history = self._conversations.get_history(conversation_id)
+        trimmed = trim_history(history, get_settings().conversation_history_max_tokens)
+        if len(trimmed) < len(history):
+            logger.info(
+                "history_trimmed",
+                conversation_id=conversation_id,
+                stored=len(history),
+                sent=len(trimmed),
+            )
+        return trimmed
 
     def _select_tool_schemas(self, query: str) -> list[dict]:
         settings = get_settings()
