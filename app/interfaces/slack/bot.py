@@ -1,11 +1,14 @@
 import os
 
 import httpx
+import structlog
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
 from app.api.schemas import ChatResponse
 from app.config.settings import get_settings
+
+logger = structlog.get_logger(__name__)
 
 CORE_AGENT_URL = os.environ.get("CORE_AGENT_URL", "http://localhost:8000")
 
@@ -58,6 +61,27 @@ def _post_confirm(confirmation_id: str, approved: bool) -> ChatResponse:
     return ChatResponse(**response.json())
 
 
+def _describe_failure(exc: httpx.HTTPError, action: str) -> str:
+    """httpx.HTTPStatusError subclasses httpx.HTTPError, so catching the base
+    class alone would report a Core Agent that answered with a 500 as one that
+    couldn't be reached at all -- which sent a real debugging session down the
+    wrong path (a networking hunt for an expired OAuth token). Distinguish the
+    cases so the message points at the actual failure.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        logger.error("core_agent_error_response", action=action, status=status, body=exc.response.text[:500])
+        return (
+            f"The Core Agent returned an error ({status}) {action}. "
+            "It's reachable, so check its logs — `docker compose logs app`."
+        )
+    if isinstance(exc, httpx.TimeoutException):
+        logger.error("core_agent_timeout", action=action, error=str(exc))
+        return f"The Core Agent took too long to respond {action}. It may still be working — try again shortly."
+    logger.error("core_agent_unreachable", action=action, error=str(exc))
+    return f"Sorry, I couldn't reach the Core Agent {action}. Try again in a moment."
+
+
 def _resolve_confirmation(body: dict, client, approved: bool) -> None:
     confirmation_id = body["actions"][0]["value"]
     channel_id = body["channel"]["id"]
@@ -66,8 +90,8 @@ def _resolve_confirmation(body: dict, client, approved: bool) -> None:
     try:
         result = _post_confirm(confirmation_id, approved)
         text = result.content or "Done."
-    except httpx.HTTPError:
-        text = "Sorry, I couldn't reach the Core Agent to resolve that."
+    except httpx.HTTPError as exc:
+        text = _describe_failure(exc, "resolving that approval")
 
     client.chat_update(channel=channel_id, ts=message_ts, text=text, blocks=[])
 
@@ -86,8 +110,8 @@ def build_app() -> App:
 
         try:
             result = _post_chat(event["channel"], text)
-        except httpx.HTTPError:
-            say("Sorry, I couldn't reach the Core Agent just now. Try again in a moment.")
+        except httpx.HTTPError as exc:
+            say(_describe_failure(exc, "handling that message"))
             return
 
         if result.type == "confirmation_required":
