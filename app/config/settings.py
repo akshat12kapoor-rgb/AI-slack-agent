@@ -1,22 +1,23 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+SUPPORTED_LLM_PROVIDERS = {"gemini", "groq", "nemotron"}
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    llm_provider: str = "ollama"  # "ollama" | "groq" | "gemini"
-    # Grows with the tool count -- the full tool schema list is sent on every
-    # call, and a 7B local model gets noticeably slower to process as it grows.
-    # See ARCHITECTURE.md's "Tool-count vs. latency" note.
+    llm_provider: str = "gemini"  # "gemini" | "groq" | "nemotron"
+    fallback_llm_provider: str = "gemini"
+    # Grows with the tool count -- the full tool schema list is sent on every call.
     llm_timeout_seconds: float = 300.0
-
-    ollama_host: str = "http://localhost:11434"
-    ollama_model: str = "qwen2.5:7b"
+    llm_retry_backoff_seconds: float = 2.0
 
     groq_api_key: str = ""
-    # llama-3.3-70b-versatile occasionally emits a non-standard tool-call syntax
+    # llama-3.3-70b-versatile occasionally emits a non-standard tool-call syntax.
     # Groq's parser rejects outright (400 tool_use_failed) -- gpt-oss-120b has been
     # reliable with structured tool_calls in testing.
     groq_model: str = "openai/gpt-oss-120b"
@@ -26,6 +27,9 @@ class Settings(BaseSettings):
     # retired) since this default was first picked -- gemini-3-flash-preview is
     # what's currently free-tier eligible as of this writing.
     gemini_model: str = "gemini-3-flash-preview"
+
+    nemotron_api_key: str = ""
+    nemotron_model: str = "nvidia/llama-3.1-nemotron-70b-instruct"
 
     database_url: str = "postgresql+psycopg://jarvis:jarvis@localhost:5432/jarvis"
     log_level: str = "INFO"
@@ -39,6 +43,8 @@ class Settings(BaseSettings):
 
     slack_bot_token: str = ""
     slack_app_token: str = ""
+    slack_alert_channel: str = ""
+    google_token_warning_days: int = 7
 
     # Tool Schema Filtering (see ARCHITECTURE.md) -- kill switch + tuning knobs for
     # the ToolRouter that picks which tool schemas get sent to the LLM each call.
@@ -93,3 +99,34 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def refresh_settings() -> Settings:
+    get_settings.cache_clear()
+    return get_settings()
+
+
+def normalize_llm_provider(provider: str) -> str:
+    value = (provider or "").strip().lower()
+    if value not in SUPPORTED_LLM_PROVIDERS:
+        raise ValueError(f"Unsupported LLM provider '{provider}'. Supported: {sorted(SUPPORTED_LLM_PROVIDERS)}")
+    return value
+
+
+def set_active_llm_provider(provider: str, *, persist: bool = True) -> Settings:
+    normalized = normalize_llm_provider(provider)
+    if persist:
+        env_path = Path(".env")
+        lines = env_path.read_text().splitlines() if env_path.exists() else []
+        updated = False
+        for index, line in enumerate(lines):
+            key = line.split("=", 1)[0].strip()
+            if key.lower() in {"llm_provider", "LLM_PROVIDER"}:
+                lines[index] = f"LLM_PROVIDER={normalized}"
+                updated = True
+                break
+        if not updated:
+            lines.append(f"LLM_PROVIDER={normalized}")
+        env_path.write_text("\n".join(lines) + "\n")
+    refresh_settings()
+    return get_settings()

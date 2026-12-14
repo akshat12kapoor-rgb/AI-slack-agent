@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 
@@ -18,6 +19,10 @@ SCOPES = [
 ]
 
 
+class GoogleAuthExpiredError(RuntimeError):
+    """The account's refresh token is no longer valid; only re-consent fixes it."""
+
+
 def get_google_credentials(account: Account) -> Credentials:
     """Loads, refreshes, and re-persists this account's OAuth token. Shared by every
     Google-backed provider (Calendar, Gmail, ...) so this logic exists exactly once.
@@ -31,6 +36,12 @@ def get_google_credentials(account: Account) -> Credentials:
     token_path = Path(account.token_path)
     creds = Credentials.from_authorized_user_file(str(token_path))
     if creds.expired and creds.refresh_token:
-        creds.refresh(Request())
+        try:
+            creds.refresh(Request())
+        except RefreshError as exc:
+            raise GoogleAuthExpiredError(
+                f"Google authorization for account '{account.id}' has expired or been "
+                f"revoked ({exc}). Re-run: scripts/google_account_auth.py --account {account.id}"
+            ) from exc
         token_path.write_text(creds.to_json())
     return creds

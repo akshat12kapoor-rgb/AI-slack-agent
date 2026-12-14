@@ -1,12 +1,16 @@
 import os
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import structlog
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
+from app.accounts.google_auth import GoogleAuthExpiredError, get_google_credentials
+from app.accounts.registry import get_account_registry
 from app.api.schemas import ChatResponse
-from app.config.settings import get_settings
+from app.config.settings import get_settings, set_active_llm_provider
+from app.llm.usage import LLMUsageTracker, format_provider_status
 
 logger = structlog.get_logger(__name__)
 
@@ -62,15 +66,21 @@ def _post_confirm(confirmation_id: str, approved: bool) -> ChatResponse:
 
 
 def _describe_failure(exc: httpx.HTTPError, action: str) -> str:
-    """httpx.HTTPStatusError subclasses httpx.HTTPError, so catching the base
-    class alone would report a Core Agent that answered with a 500 as one that
-    couldn't be reached at all -- which sent a real debugging session down the
-    wrong path (a networking hunt for an expired OAuth token). Distinguish the
-    cases so the message points at the actual failure.
-    """
+    """Surface the real cause to the user instead of collapsing everything to a generic 500."""
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
-        logger.error("core_agent_error_response", action=action, status=status, body=exc.response.text[:500])
+        body = exc.response.text[:500]
+        try:
+            payload = exc.response.json()
+            detail = payload.get("detail") if isinstance(payload, dict) else None
+        except ValueError:
+            detail = None
+
+        if isinstance(detail, str) and detail.strip():
+            logger.error("core_agent_error_response", action=action, status=status, detail=detail)
+            return detail
+
+        logger.error("core_agent_error_response", action=action, status=status, body=body)
         return (
             f"The Core Agent returned an error ({status}) {action}. "
             "It's reachable, so check its logs — `docker compose logs app`."
@@ -80,6 +90,33 @@ def _describe_failure(exc: httpx.HTTPError, action: str) -> str:
         return f"The Core Agent took too long to respond {action}. It may still be working — try again shortly."
     logger.error("core_agent_unreachable", action=action, error=str(exc))
     return f"Sorry, I couldn't reach the Core Agent {action}. Try again in a moment."
+
+
+def _warn_about_expiring_google_credentials(client) -> None:
+    settings = get_settings()
+    warning_days = max(settings.google_token_warning_days, 1)
+    cutoff = datetime.now(timezone.utc) + timedelta(days=warning_days)
+    registry = get_account_registry()
+    for account in registry.all():
+        try:
+            creds = get_google_credentials(account)
+            expiry = creds.expiry
+            if expiry and expiry <= cutoff:
+                client.chat_postMessage(
+                    channel=settings.slack_alert_channel,
+                    text=(
+                        f"Google token warning for {account.email}: it will expire at {expiry.isoformat()} "
+                        f"and may stop the agent from reading mail or calendar events soon."
+                    ),
+                )
+        except GoogleAuthExpiredError as exc:
+            if settings.slack_alert_channel:
+                client.chat_postMessage(
+                    channel=settings.slack_alert_channel,
+                    text=f"Google credentials are expired for {account.email}: {exc}",
+                )
+        except Exception:  # pragma: no cover - best-effort warning only
+            logger.warning("google_token_warning_check_failed", account_id=account.id)
 
 
 def _resolve_confirmation(body: dict, client, approved: bool) -> None:
@@ -99,6 +136,10 @@ def _resolve_confirmation(body: dict, client, approved: bool) -> None:
 def build_app() -> App:
     settings = get_settings()
     app = App(token=settings.slack_bot_token)
+    try:
+        _warn_about_expiring_google_credentials(app.client)
+    except Exception:  # pragma: no cover - startup warning is best-effort
+        logger.warning("slack_warning_check_failed")
 
     @app.event("message")
     def handle_message(event: dict, say) -> None:
@@ -107,6 +148,24 @@ def build_app() -> App:
         text = (event.get("text") or "").strip()
         if not text:
             return
+
+        lowered = text.lower()
+        if lowered in {"provider", "llm", "status", "usage", "quota"}:
+            say(format_provider_status(LLMUsageTracker(), get_settings().llm_provider))
+            return
+        if lowered.startswith("provider ") or lowered.startswith("llm "):
+            parts = text.split()
+            if len(parts) >= 2 and parts[1].lower() in {"status", "usage", "quota"}:
+                say(format_provider_status(LLMUsageTracker(), get_settings().llm_provider))
+                return
+            if len(parts) >= 2:
+                try:
+                    settings = set_active_llm_provider(parts[1])
+                    say(f"LLM provider switched to {settings.llm_provider}")
+                    return
+                except ValueError as exc:
+                    say(str(exc))
+                    return
 
         try:
             result = _post_chat(event["channel"], text)

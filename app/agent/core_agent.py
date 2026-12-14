@@ -6,8 +6,10 @@ import structlog
 
 from app.agent.history import trim_history
 from app.agent.prompts import build_system_prompt
-from app.config.settings import get_settings
-from app.llm.base import LLMClient
+from app.config.settings import Settings, get_settings
+from app.llm.base import LLMClient, LLMProviderError
+from app.llm.factory import build_llm_client
+from app.llm.usage import LLMUsageTracker
 from app.memory.confirmation_store import ConfirmationStore
 from app.memory.conversation_store import ConversationStore
 from app.tools.base import Tool
@@ -63,23 +65,28 @@ class CoreAgent:
         self._workflow_engine = workflow_engine
         self._workflow_registry = workflow_registry
         self._workflow_selector = workflow_selector
+        self._usage_tracker = LLMUsageTracker()
 
     def handle_message(self, conversation_id: str, user_message: str) -> AgentTurnResult:
         self._conversations.append_message(conversation_id, "user", user_message)
 
-        workflow_result = self._maybe_invoke_workflow(conversation_id, user_message)
-        if workflow_result is not None:
-            if workflow_result.type == "message":
-                self._conversations.append_message(conversation_id, "assistant", workflow_result.content or "")
-            return workflow_result
+        try:
+            workflow_result = self._maybe_invoke_workflow(conversation_id, user_message)
+            if workflow_result is not None:
+                if workflow_result.type == "message":
+                    self._conversations.append_message(conversation_id, "assistant", workflow_result.content or "")
+                return workflow_result
 
-        history = self._history_window(conversation_id)
-        messages = [{"role": "system", "content": build_system_prompt()}, *history]
+            history = self._history_window(conversation_id)
+            messages = [{"role": "system", "content": build_system_prompt()}, *history]
 
-        result = self._run_tool_loop(conversation_id, messages, user_message)
-        if result.type == "message":
-            self._conversations.append_message(conversation_id, "assistant", result.content or "")
-        return result
+            result = self._run_tool_loop(conversation_id, messages, user_message)
+            if result.type == "message":
+                self._conversations.append_message(conversation_id, "assistant", result.content or "")
+            return result
+        except LLMProviderError as exc:
+            logger.error("llm_request_failed", conversation_id=conversation_id, error=str(exc))
+            return AgentTurnResult(type="message", content=str(exc))
 
     def _maybe_invoke_workflow(self, conversation_id: str, user_message: str) -> AgentTurnResult | None:
         if not (self._workflow_engine and self._workflow_registry and self._workflow_selector):
@@ -157,16 +164,57 @@ class CoreAgent:
             {"role": "system", "content": build_system_prompt()},
             *self._history_window(confirmation.conversation_id),
         ]
-        response = self._llm.chat(messages)
+        try:
+            response = self._llm.chat(messages)
+        except LLMProviderError as exc:
+            logger.error("llm_confirmation_failed", confirmation_id=confirmation_id, error=str(exc))
+            return AgentTurnResult(type="message", content=str(exc))
         content = response.content or "Done."
         self._conversations.append_message(confirmation.conversation_id, "assistant", content)
         return AgentTurnResult(type="message", content=content)
 
+    def _fallback_llm(self) -> LLMClient | None:
+        settings = get_settings()
+        fallback_provider = (settings.fallback_llm_provider or "").lower()
+        current_provider = (settings.llm_provider or "").lower()
+        if not fallback_provider or fallback_provider == current_provider:
+            return None
+
+        fallback_settings = Settings(
+            llm_provider=fallback_provider,
+            groq_api_key=settings.groq_api_key,
+            groq_model=settings.groq_model,
+            gemini_api_key=settings.gemini_api_key,
+            gemini_model=settings.gemini_model,
+            nemotron_api_key=settings.nemotron_api_key,
+            nemotron_model=settings.nemotron_model,
+            llm_timeout_seconds=settings.llm_timeout_seconds,
+        )
+        return build_llm_client(fallback_settings)
+
     def _run_tool_loop(self, conversation_id: str, messages: list[dict], user_query: str) -> AgentTurnResult:
         for _ in range(MAX_TOOL_ITERATIONS):
-            # Re-selected every iteration (not once per turn) so a multi-step turn
-            # isn't stuck with only the first iteration's guess at relevant tools.
-            response = self._llm.chat(messages, tools=self._select_tool_schemas(user_query))
+            current_provider = get_settings().llm_provider
+            if self._usage_tracker.should_switch(current_provider, threshold=90.0):
+                fallback = self._fallback_llm()
+                if fallback is not None:
+                    logger.warning(
+                        "llm_provider_fallback_on_quota",
+                        from_provider=current_provider,
+                        to_provider=get_settings().fallback_llm_provider,
+                        snapshot=self._usage_tracker.status(current_provider),
+                    )
+                    self._llm = fallback
+
+            try:
+                response = self._llm.chat(messages, tools=self._select_tool_schemas(user_query))
+            except LLMProviderError as exc:
+                fallback = self._fallback_llm()
+                if fallback is None:
+                    raise
+                logger.warning("llm_provider_fallback", from_provider=get_settings().llm_provider, to_provider=get_settings().fallback_llm_provider, error=str(exc))
+                self._llm = fallback
+                response = self._llm.chat(messages, tools=self._select_tool_schemas(user_query))
 
             if not response.tool_calls:
                 return AgentTurnResult(type="message", content=response.content or "")

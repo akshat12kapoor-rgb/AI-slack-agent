@@ -90,3 +90,26 @@ def test_delete_unknown_event_returns_false(provider: MockCalendarProvider) -> N
     delete_tool = DeleteEventTool(provider)
     result = delete_tool.execute(DeleteEventArgs(event_id="does-not-exist"))
     assert result.deleted is False
+
+
+def test_lazy_provider_defers_build_and_retries_after_failure() -> None:
+    from app.tools.calendar.calendar_tool import LazyCalendarProvider
+
+    attempts = []
+
+    def factory():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("token expired")
+        return MockCalendarProvider()
+
+    lazy = LazyCalendarProvider(factory)
+    assert attempts == []  # constructing never touches credentials
+
+    now = datetime.now(timezone.utc)
+    with pytest.raises(RuntimeError):
+        lazy.list_events(now, now + timedelta(hours=1))
+
+    assert lazy.list_events(now, now + timedelta(hours=1)) == []  # recovered, no restart
+    lazy.list_events(now, now + timedelta(hours=1))
+    assert len(attempts) == 2  # success is cached

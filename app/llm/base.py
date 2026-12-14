@@ -3,20 +3,32 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 
+class LLMProviderError(RuntimeError):
+    """Raised when a configured LLM backend is unavailable or rejects a request."""
+
+
+class LLMRateLimitError(LLMProviderError):
+    def __init__(self, provider: str, *, retry_after_seconds: float | None = None, detail: str | None = None):
+        self.provider = provider
+        self.retry_after_seconds = retry_after_seconds
+        message = f"{provider} is rate limited"
+        if retry_after_seconds is not None:
+            message = f"{message}; try again in {int(retry_after_seconds)} seconds."
+        if detail:
+            message = f"{message} {detail}"
+        super().__init__(message)
+
+
 @dataclass
 class ToolCall:
     name: str
     arguments: dict
-    # OpenAI-compatible APIs (Groq, Gemini) require every tool-role result message
-    # to carry a tool_call_id matching the assistant's original tool_calls entry --
-    # calls fail outright otherwise. Ollama's native format doesn't supply one, so
-    # every LLMClient generates a stable id here regardless of backend.
+    # OpenAI-compatible APIs (Groq, Gemini, Nemotron) require every tool-role result
+    # message to carry a tool_call_id matching the assistant's original tool_calls entry.
+    # We generate a stable ID here regardless of backend for the agent loop.
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    # Opaque, provider-specific data that must be echoed back verbatim alongside
-    # this exact tool call on a later turn, or that provider rejects the request.
-    # Gemini's "thinking" models (e.g. gemini-3-flash-preview) require their
-    # `extra_content.google.thought_signature` blob to come back with the function
-    # call reference; Ollama/Groq have no such requirement, so this is None there.
+    # Opaque, provider-specific data that must be echoed back verbatim alongside this
+    # exact tool call on a later turn, or that provider rejects the request.
     provider_metadata: dict | None = None
 
 
@@ -27,8 +39,7 @@ class LLMResponse:
 
 
 class LLMClient(ABC):
-    """Abstract interface for a local model backend. Ollama is the only implementation,
-    but the Core Agent depends on this interface, not on Ollama directly."""
+    """Abstract interface for a model backend. The app no longer depends on Ollama."""
 
     @abstractmethod
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse:

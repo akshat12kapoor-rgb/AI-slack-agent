@@ -8,6 +8,36 @@ def test_discover_finds_calendar_tools() -> None:
     assert {"list_events", "create_event", "update_event", "delete_event"} <= names
 
 
+def test_discover_finds_web_browse_tool() -> None:
+    registry = ToolRegistry().discover()
+
+    names = {tool.name for tool in registry.all()}
+    assert "fetch_webpage" in names
+    tool = registry.get("fetch_webpage")
+    assert tool is not None
+    assert "url" in tool.input_schema.model_json_schema()["properties"]
+
+
+def test_discover_finds_web_search_tool() -> None:
+    registry = ToolRegistry().discover()
+
+    names = {tool.name for tool in registry.all()}
+    assert "search_web" in names
+    tool = registry.get("search_web")
+    assert tool is not None
+    assert "query" in tool.input_schema.model_json_schema()["properties"]
+
+
+def test_discover_finds_browser_action_tool() -> None:
+    registry = ToolRegistry().discover()
+
+    names = {tool.name for tool in registry.all()}
+    assert "browser_action" in names
+    tool = registry.get("browser_action")
+    assert tool is not None
+    assert "operation" in tool.input_schema.model_json_schema()["properties"]
+
+
 def test_approval_flags_match_mutating_operations() -> None:
     registry = ToolRegistry().discover()
 
