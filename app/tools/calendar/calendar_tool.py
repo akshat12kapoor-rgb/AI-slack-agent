@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from datetime import datetime
+
 from pydantic import BaseModel
 
 from app.config.settings import get_settings
@@ -8,6 +11,7 @@ from app.tools.calendar.schemas import (
     CreateEventArgs,
     DeleteEventArgs,
     DeleteResult,
+    Event,
     EventList,
     EventResult,
     ListEventsArgs,
@@ -98,7 +102,36 @@ def _build_provider() -> CalendarProvider:
     return MockCalendarProvider()
 
 
-_provider = _build_provider()
+class LazyCalendarProvider(CalendarProvider):
+    """Defers building the real provider to first use. ToolRegistry imports this module
+    on every request, so building eagerly meant an expired Google token crashed
+    *every* request with a 500 -- even ones that never touch the calendar. A failed
+    build isn't cached, so the next call after re-authorizing recovers without a restart.
+    """
+
+    def __init__(self, factory: Callable[[], CalendarProvider] = _build_provider):
+        self._factory = factory
+        self._provider: CalendarProvider | None = None
+
+    def _get(self) -> CalendarProvider:
+        if self._provider is None:
+            self._provider = self._factory()
+        return self._provider
+
+    def list_events(self, start: datetime, end: datetime) -> list[Event]:
+        return self._get().list_events(start, end)
+
+    def create_event(self, args: CreateEventArgs) -> Event:
+        return self._get().create_event(args)
+
+    def update_event(self, args: UpdateEventArgs) -> Event | None:
+        return self._get().update_event(args)
+
+    def delete_event(self, event_id: str) -> bool:
+        return self._get().delete_event(event_id)
+
+
+_provider = LazyCalendarProvider()
 
 list_events_tool = ListEventsTool(_provider)
 create_event_tool = CreateEventTool(_provider)
