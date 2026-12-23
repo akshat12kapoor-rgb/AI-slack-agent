@@ -119,3 +119,35 @@ def test_path_outside_workspace_root_is_rejected(tmp_path, provider):
 
     with pytest.raises(PermissionError):
         provider.read_file(str(outside))
+
+
+# --- searches must not reach what read_file refuses -------------------------
+
+
+@pytest.fixture
+def guarded(tmp_path):
+    """A root holding one readable file, several excluded ones, and a symlink
+    that points outside the root."""
+    root = tmp_path / "root"
+    (root / "secrets").mkdir(parents=True)
+    (root / "main.py").write_text("KEY = 'public'")
+    (root / ".env").write_text("KEY=hidden")
+    (root / "secrets" / "token.json").write_text("KEY hidden")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("KEY outside")
+    (root / "link.txt").symlink_to(outside)
+    (root / "env-link.txt").symlink_to(root / ".env")
+    return LocalFilesystemProvider(Workspace([str(root)], excludes=[".env", "secrets"]))
+
+
+def test_search_text_skips_excluded_files_and_escaping_symlinks(guarded):
+    matches = guarded.search_text(".", "KEY", max_results=50)
+
+    assert [match.line for match in matches] == ["KEY = 'public'"]
+
+
+@pytest.mark.parametrize("pattern", ["**/*", "*", ".env", "secrets/*", "../*"])
+def test_search_files_skips_excluded_files_and_escapes(guarded, pattern):
+    found = {match.rsplit("/", 1)[-1] for match in guarded.search_files(".", pattern)}
+
+    assert found <= {"main.py"}

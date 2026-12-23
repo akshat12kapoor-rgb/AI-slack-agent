@@ -7,8 +7,9 @@ from app.tools.workspace import Workspace
 
 class LocalFilesystemProvider(FilesystemProvider):
     """Direct OS filesystem access, confined to the injected Workspace via
-    workspace.resolve() on every single call -- there is no code path here that
-    touches a path without going through it first.
+    workspace.resolve() on every single call. The searches also check each file
+    they find with workspace.allows(), since a valid search root can contain
+    excluded files and symlinks that lead outside the workspace.
     """
 
     def __init__(self, workspace: Workspace):
@@ -62,7 +63,11 @@ class LocalFilesystemProvider(FilesystemProvider):
 
     def search_files(self, root: str, pattern: str) -> list[str]:
         resolved_root = self._resolve(root)
-        return [str(match) for match in sorted(resolved_root.glob(pattern)) if match.is_file()]
+        return [
+            str(match)
+            for match in sorted(resolved_root.glob(pattern))
+            if match.is_file() and self._workspace.allows(match)
+        ]
 
     def search_text(self, root: str, query: str, max_results: int) -> list[TextMatch]:
         resolved_root = self._resolve(root)
@@ -70,7 +75,7 @@ class LocalFilesystemProvider(FilesystemProvider):
         for file_path in sorted(resolved_root.rglob("*")):
             if len(matches) >= max_results:
                 break
-            if not file_path.is_file():
+            if not file_path.is_file() or not self._workspace.allows(file_path):
                 continue
             try:
                 lines = file_path.read_text(encoding="utf-8").splitlines()

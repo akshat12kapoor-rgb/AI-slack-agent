@@ -1,4 +1,4 @@
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
 
@@ -62,10 +62,13 @@ class Workspace:
         Matching per *component* rather than against the whole path means one
         pattern covers a name wherever it appears -- `secrets` denies
         `<any-project>/secrets/token.json` without needing a rule per project.
+
+        Case is ignored on both sides because macOS filesystems ignore it:
+        '.ENV' opens '.env', so a case-sensitive match here is a bypass.
         """
         for part in resolved.parts:
             for pattern in self._excludes:
-                if fnmatch(part, pattern):
+                if fnmatchcase(part.casefold(), pattern.casefold()):
                     return part
         return None
 
@@ -104,6 +107,18 @@ class Workspace:
             )
 
         return resolved
+
+    def allows(self, path: Path) -> bool:
+        """Whether resolve() would accept `path`.
+
+        For capabilities that walk a tree: validating the starting directory says
+        nothing about the files beneath it, so each one has to be checked too.
+        """
+        try:
+            self.resolve(str(path))
+        except PermissionError:
+            return False
+        return True
 
     def resolve_relative(self, base: Path, path: str) -> Path:
         """Resolves `path` interpreted relative to `base`, then validates the

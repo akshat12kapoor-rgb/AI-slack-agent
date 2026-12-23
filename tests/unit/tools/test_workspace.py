@@ -343,3 +343,31 @@ def test_filesystem_and_git_schemas_carry_the_workspace_hint(tmp_path, monkeypat
             assert str(tmp_path) in description, f"{tool.name} schema lacks the workspace root"
     finally:
         workspace_module.get_workspace.cache_clear()
+
+
+# --- exclusions ignore case -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path", ["proj/.ENV", "proj/.Env.Local", "proj/SECRETS/token.json", "proj/.GIT/config"]
+)
+def test_exclusions_ignore_case(tmp_path, path):
+    # macOS filesystems are case-insensitive, so '.ENV' opens '.env'. Holds even
+    # where no such file exists, so it is testable on case-sensitive systems too.
+    workspace = Workspace([str(tmp_path)], excludes=[".env", ".env.*", "secrets", ".git"])
+
+    with pytest.raises(PermissionError, match="workspace exclusion"):
+        workspace.resolve(path)
+
+
+def test_uppercase_exclude_pattern_blocks_lowercase_name(tmp_path):
+    with pytest.raises(PermissionError, match="workspace exclusion"):
+        Workspace([str(tmp_path)], excludes=["SECRETS"]).resolve("secrets/token.json")
+
+
+def test_allows_reports_whether_resolve_would_accept_a_path(tmp_path):
+    workspace = Workspace([str(tmp_path)], excludes=[".env"])
+
+    assert workspace.allows(tmp_path / "main.py") is True
+    assert workspace.allows(tmp_path / ".env") is False
+    assert workspace.allows(tmp_path.parent / "outside.txt") is False

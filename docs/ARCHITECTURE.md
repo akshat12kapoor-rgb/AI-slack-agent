@@ -621,6 +621,8 @@ raises `PermissionError`. There is no per-tool opt-out.
 root — deny beats allow**. Matched with `fnmatch` against each *path component*, so
 one pattern covers a name wherever it appears at any depth, and checked against the
 *resolved* path so a symlink with an innocuous name can't reach an excluded file.
+Matching ignores case, because on macOS `.ENV` opens `.env`. `search_files` and
+`search_text` check every file they find, not just the directory they start from.
 
 Excludes exist because roots are necessarily coarse. Compose mounts the user's whole
 `~/Desktop/projects` tree at `/srv/app/projects` so JARVIS can work across all their
