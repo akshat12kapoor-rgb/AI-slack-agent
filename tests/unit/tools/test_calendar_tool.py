@@ -110,6 +110,13 @@ def test_lazy_provider_defers_build_and_retries_after_failure() -> None:
     with pytest.raises(RuntimeError):
         lazy.list_events(now, now + timedelta(hours=1))
 
-    assert lazy.list_events(now, now + timedelta(hours=1)) == []  # recovered, no restart
-    lazy.list_events(now, now + timedelta(hours=1))
+    # Query a week out. MockCalendarProvider seeds events for today and tomorrow
+    # only, so [] here means the call reached a provider -- not that the clock
+    # happened to miss the seeds. Asserting [] on the next hour made this test
+    # fail whenever it ran near the seeded 09:00 standup or 14:00 1:1.
+    quiet_start = now + timedelta(days=7)
+    quiet_end = quiet_start + timedelta(hours=1)
+
+    assert lazy.list_events(quiet_start, quiet_end) == []  # recovered, no restart
+    lazy.list_events(quiet_start, quiet_end)
     assert len(attempts) == 2  # success is cached

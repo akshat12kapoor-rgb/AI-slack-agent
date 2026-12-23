@@ -50,6 +50,13 @@ def _router_settings(**overrides):
         "workflow_selector_enabled": True,
         "workflow_selector_min_score": 0.2,
         "conversation_history_max_tokens": 3000,
+        # The tool loop reads the active provider on every iteration to check it
+        # against its quota. fallback_llm_provider is deliberately the same
+        # provider, which makes _fallback_llm() return None: these tests are
+        # about routing and history windowing, and a stub that could swap the
+        # client mid-loop would be testing failover by accident.
+        "llm_provider": "gemini",
+        "fallback_llm_provider": "gemini",
     }
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
