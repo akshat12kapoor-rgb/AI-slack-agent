@@ -1,4 +1,4 @@
-# JARVIS — Personal AI Operating System
+# Personal AI Operating System
 
 A modular Personal AI OS. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 full design and current state.
