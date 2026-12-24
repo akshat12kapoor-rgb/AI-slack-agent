@@ -14,20 +14,20 @@ list (`gmail_search`, the `gmail_find_*` insight tools, unsubscribe, etc.).
 
 Switchable via `LLM_PROVIDER` in `.env` — no code changes:
 
-- `ollama` (default) — fully local, free, needs [Ollama](https://ollama.com) running
-  with `qwen2.5:7b` pulled: `ollama pull qwen2.5:7b`.
 - `groq` — free tier, very fast (dedicated inference hardware). Set `GROQ_API_KEY`
   (from [console.groq.com](https://console.groq.com)) and optionally `GROQ_MODEL`
   (default `openai/gpt-oss-120b` — `llama-3.3-70b-versatile` was tried first but
   occasionally emits a tool-call syntax Groq's parser rejects outright).
-- `gemini` — free tier, large context window. Set `GEMINI_API_KEY` (from
+- `gemini` (default) — free tier, large context window. Set `GEMINI_API_KEY` (from
   [aistudio.google.com](https://aistudio.google.com)) and optionally `GEMINI_MODEL`
   (default `gemini-3-flash-preview` — older `gemini-2.0-flash`/`gemini-2.5-flash`
   have since aged out of the free tier; check
   [aistudio.google.com](https://aistudio.google.com) for what's currently free).
+- `nemotron` — NVIDIA's hosted API. Set `NEMOTRON_API_KEY` and optionally
+  `NEMOTRON_MODEL` (default `nvidia/llama-3.1-nemotron-70b-instruct`).
 
-Groq/Gemini requests leave your machine (unlike Ollama) — same tradeoff as any cloud
-API. Restart the `app` container after changing `LLM_PROVIDER` or any key.
+All three are cloud APIs, so requests leave your machine. Local Ollama support has been
+removed. Restart the `app` container after changing `LLM_PROVIDER` or any key.
 
 ## Prerequisites
 
@@ -54,13 +54,12 @@ API. Restart the `app` container after changing `LLM_PROVIDER` or any key.
 ## Run it
 
 ```
-cp .env.example .env   # once — fill in real Slack tokens if you want the Slack interface
+cp .env.example .env   # once — add an LLM key, plus real Slack tokens for the Slack interface
 ./scripts/dev.sh
 ```
 
 This starts Postgres, the FastAPI Core Agent (`http://localhost:8000`), and the Slack
-bot via Docker Compose. Ollama itself runs natively on the host and is reached via
-`host.docker.internal`. All three containers have `restart: unless-stopped`, so once
+bot via Docker Compose. All three containers have `restart: unless-stopped`, so once
 they're up you don't need to re-run `docker compose up` — Docker restarts anything
 that crashes on its own. To also survive a full reboot, turn on Docker Desktop's
 "Start Docker Desktop when you sign in" setting (Settings → General).
